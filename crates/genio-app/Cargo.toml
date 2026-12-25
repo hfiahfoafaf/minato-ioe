@@ -1,0 +1,46 @@
+[package]
+name = "genio-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Minato IOE — lightweight native Linux & Windows study assistant and IOE exam companion"
+readme = "../../README.md"
+
+[[bin]]
+name = "minato-ioe"
+path = "src/main.rs"
+
+[dependencies]
+eframe = { workspace = true }
+egui = { workspace = true }
+genio-application = { path = "../genio-application" }
+genio-domain = { path = "../genio-domain" }
+genio-secrets = { path = "../genio-secrets" }
+genio-telemetry = { path = "../genio-telemetry" }
+genio-ui = { path = "../genio-ui" }
+tokio = { workspace = true }
+uuid = { workspace = true }
+
+[package.metadata.deb]
+name = "minato-ioe"
+section = "utils"
+priority = "optional"
+maintainer = "Minato IOE Maintainers <maintainers@minato-ioe.local>"
+copyright = "2026, Minato IOE Contributors"
+license-file = ["../../LICENSE", "0"]
+extended-description = """
+Minato IOE is a lightweight native Linux desktop application built with Rust
+and egui for Chromium CDP capture, browser-free JSON exam import, structured AI
+analysis, local SQLite history, and OS-native Secret Service key storage.
+"""
+depends = "$auto"
+recommends = "gnome-keyring | kwalletmanager, xdg-desktop-portal-gtk | xdg-desktop-portal"
+assets = [
+    ["target/release/minato-ioe", "usr/bin/minato-ioe", "755"],
+    ["../../packaging/linux/minato-ioe.desktop", "usr/share/applications/minato-ioe.desktop", "644"],
+    ["../../assets/icons/minato-ioe-32.png", "usr/share/icons/hicolor/32x32/apps/minato-ioe.png", "644"],
+    ["../../assets/icons/minato-ioe-64.png", "usr/share/icons/hicolor/64x64/apps/minato-ioe.png", "644"],
+    ["../../assets/icons/minato-ioe-128.png", "usr/share/icons/hicolor/128x128/apps/minato-ioe.png", "644"],
+    ["../../assets/icons/minato-ioe-256.png", "usr/share/icons/hicolor/256x256/apps/minato-ioe.png", "644"],
+    ["../../docs/THIRD_PARTY_NOTICES.md", "usr/share/doc/minato-ioe/THIRD_PARTY_NOTICES.md", "644"],
+]

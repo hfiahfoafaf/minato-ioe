@@ -1,0 +1,12 @@
+# Legacy Behavior Inventory & Remake Decisions
+
+| Legacy Component | Observed Behavior (`seen`) | Remake Decision | Target Crate / Module |
+|---|---|---|---|
+| `GenIO.exe` (`run`) | Tkinter dialog prompts API key -> writes plaintext `api.inp`, shows loading splash, spawns `main_browser.exe`, `monitor.exe`, `print_output.exe` | **Replace** with single-process desktop shell + Windows Credential Manager | `genio-app`, `genio-ui`, `genio-secrets` |
+| `main_browser.exe` (`main_browser`) | Launches Playwright Chromium (`headless=False`) to `https://ioe.vn/trang-chu`, listens `response` event for `"getinfo"` in URL, dumps JSON to `data.out` | **Replace** with optional CDP loopback adapter on system Edge/Chrome + first-class Import JSON fallback | `genio-browser`, `genio-capture` |
+| `monitor.exe` (`monitor`) | Polls `os.path.getmtime('data.out')` every 1s, invokes `read_data.exe` and `ai_generation.exe` via `subprocess.run` | **Drop polling & child EXEs** -> event-driven bounded Tokio queue + SHA-256 dedup | `genio-application`, `genio-ai` |
+| `read_data.exe` (`read_data`) | Reads raw `data.out` verbatim, appends hardcoded English MCQ prompt, writes `question.inp` | **Replace** with size-capped JSON parser, field allowlist, HTML/URL sanitizer, PII/token redactor, configurable prompt modes | `genio-parser`, `genio-ai` |
+| `ai_generation.exe` (`ai_generation`) | Reads plaintext `api.inp`, POSTs to hardcoded `gemini-2.0-flash:generateContent` with `X-goog-api-key`, no timeout/retry, extracts `candidates[0].content.parts[0].text`, writes `answer.out` | **Replace** with Provider Manager (Gemini Native, OpenAI-compatible, Custom REST), Credential Manager, timeout/retry/cancel, structured JSON output validator | `genio-providers`, `genio-ai` |
+| `print_output.exe` (`print_output`) | Tkinter `ScrolledText` polls `answer.out` mtime every 1000ms and displays raw text | **Replace** with `eframe/egui` desktop UI (Dashboard, Capture, Questions, Results, History, AI Providers, Logs, Settings) + SQLite persistence | `genio-ui`, `genio-storage` |
+| `api.inp` | Plaintext 39-byte API key file | **Drop** (security risk; old key must be revoked; replaced by Windows Credential Manager) | `genio-secrets` |
+| `data.out` / `question.inp` / `answer.out` | Plaintext IPC files including raw `user`/`token` envelope | **Drop** (replaced by in-memory normalized structs + SQLite with raw retention OFF by default) | `genio-storage`, `genio-parser` |

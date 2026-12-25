@@ -1,0 +1,90 @@
+{
+  "generated_at_utc": "2026-12-08T05:05:00Z",
+  "source_root_redacted": "<LEGACY_WORKSPACE>",
+  "artifacts": [
+    {
+      "name": "GenIO.exe",
+      "size_bytes": 18130185,
+      "sha256": "fd429650b7831adf8d71f2fc7040d87388d2604761e67b0d9464686386fd4048",
+      "magic_hex_16": "4d5a90000300000004000000ffff0000",
+      "classification": "PE32+ PyInstaller 3.13"
+    },
+    {
+      "name": "main_browser.exe",
+      "size_bytes": 3073028,
+      "sha256": "0a2d7ffbcef09c4394a641b20e61f1c11f1bc031c0824d6ae6be557e63f3a82b",
+      "magic_hex_16": "4d5a90000300000004000000ffff0000",
+      "classification": "PE32+ PyInstaller 3.13"
+    },
+    {
+      "name": "monitor.exe",
+      "size_bytes": 7317513,
+      "sha256": "72acc21e1dcf9f0a4d8c8bf23f4997e12313fb8f4b8ecfe69cd92b7a41634fe6",
+      "magic_hex_16": "4d5a90000300000004000000ffff0000",
+      "classification": "PE32+ PyInstaller 3.13"
+    },
+    {
+      "name": "read_data.exe",
+      "size_bytes": 7316886,
+      "sha256": "3892f610008343344925fac455ac50ef1cac00d9be23d7d75ca61e3c9e6a5db3",
+      "magic_hex_16": "4d5a90000300000004000000ffff0000",
+      "classification": "PE32+ PyInstaller 3.13"
+    },
+    {
+      "name": "ai_generation.exe",
+      "size_bytes": 9460143,
+      "sha256": "2295aeb18da0c5c1931c1b479c64a765d9b17724e2989bede279a69facf34f65",
+      "magic_hex_16": "4d5a90000300000004000000ffff0000",
+      "classification": "PE32+ PyInstaller 3.13"
+    },
+    {
+      "name": "print_output.exe",
+      "size_bytes": 18120411,
+      "sha256": "e6a7f0ed9822331c141aa00e8b93ed812671992c51509e8f674180d015afd704",
+      "magic_hex_16": "4d5a90000300000004000000ffff0000",
+      "classification": "PE32+ PyInstaller 3.13"
+    },
+    {
+      "name": "data.out",
+      "size_bytes": 22651,
+      "sha256": "01381428b6885b4aea8dc6f8a892cc465e28edcb8e26e737d41a101cd3af6470",
+      "magic_hex_16": "7b0d0a202022636f6465223a20302c0d",
+      "classification": "legacy_text_or_json"
+    },
+    {
+      "name": "question.inp",
+      "size_bytes": 22811,
+      "sha256": "243f5eafeb0c7e8951746aca08c8537492229a73f8fa6351986864f4d0fa716b",
+      "magic_hex_16": "7b0d0a202022636f6465223a20302c0d",
+      "classification": "legacy_text_or_json"
+    },
+    {
+      "name": "answer.out",
+      "size_bytes": 155,
+      "sha256": "5c954ba9b5382d11b7f973cbf9ded5c482049377ca67a248534709534b6bfbd4",
+      "magic_hex_16": "48657265206172652074686520616e73",
+      "classification": "legacy_text_or_json"
+    },
+    {
+      "name": "README.txt",
+      "size_bytes": 66,
+      "sha256": "c0bb69651f22782de6b30ff5c37b18ba98063b0c58b3d1d45c67c85dbf8e7ae2",
+      "magic_hex_16": "74e1baaf7420c491692062e1baad7420",
+      "classification": "legacy_text_or_json"
+    },
+    {
+      "name": "print_output.spec",
+      "size_bytes": 733,
+      "sha256": "3ea344ae6a3686893b868a5d79c4ac9f129b7587334e3ff1071ade7dd6aecf62",
+      "magic_hex_16": "23202d2a2d206d6f64653a2070797468",
+      "classification": "legacy_text_or_json"
+    },
+    {
+      "name": "api.inp",
+      "size_bytes": 39,
+      "sha256": "<REDACTED_SECRET_FILE>",
+      "magic_hex_16": "<REDACTED>",
+      "classification": "plaintext_secret_do_not_commit"
+    }
+  ]
+}

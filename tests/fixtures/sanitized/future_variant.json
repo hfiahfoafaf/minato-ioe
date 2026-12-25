@@ -1,0 +1,27 @@
+{
+  "code": 0,
+  "futureTopField": { "nested": true },
+  "data": {
+    "exerciseName": "Future Variant Schema",
+    "newServerFlag": 42,
+    "game": {
+      "examKey": "FUTURE-2027",
+      "question": [
+        {
+          "id": "fut-1",
+          "futureQuestionVersion": 9,
+          "content": {
+            "dataType": 0,
+            "content": "Câu hỏi tiếng Việt — kiểm tra biến thể tương lai?"
+          },
+          "ans": [
+            { "Id": 501, "dataType": 0, "content": "Lựa chọn 1" },
+            { "Id": 502, "dataType": 0, "content": "Lựa chọn 2" },
+            { "Id": 503, "dataType": 0, "content": "Lựa chọn 3" },
+            { "Id": 504, "dataType": 0, "content": "Lựa chọn 4" }
+          ]
+        }
+      ]
+    }
+  }
+}

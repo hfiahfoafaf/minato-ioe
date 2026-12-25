@@ -1,0 +1,133 @@
+name: Minato IOE Release (Linux Mint .deb + Portable)
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag name (e.g. v0.2.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build-linux:
+    name: Release Build (Linux x86_64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install native build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config ca-certificates \
+            libssl-dev libdbus-1-dev libasound2-dev \
+            libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev \
+            libx11-dev libxrandr-dev libxi-dev libxcursor-dev libxinerama-dev \
+            libwayland-dev libegl1-mesa-dev libgl1-mesa-dev libgl1-mesa-dri \
+            xvfb xauth mesa-utils dpkg-dev
+
+      - name: Ensure Rust toolchain
+        run: rustup show
+
+      - name: Cache Cargo artifacts
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: release-linux-ubuntu2404-x86_64-${{ hashFiles('rust-toolchain.toml', '**/Cargo.toml', 'Cargo.lock') }}
+          restore-keys: |
+            release-linux-ubuntu2404-x86_64-
+
+      - name: Enforce committed Cargo.lock on tag releases
+        run: |
+          if [ ! -f Cargo.lock ]; then
+            echo "ERROR: Cargo.lock must be committed before creating a release tag."
+            exit 1
+          fi
+
+      - name: Run locked quality checks, Rust tests & popup tests
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --workspace --all-targets --locked -- -D warnings
+          cargo test --workspace --all-targets --locked
+          node --check crates/genio-browser/src/popup.js
+          node --test tests/popup/popup.test.mjs
+
+      - name: Build locked Linux release binary & run GUI smoke
+        run: |
+          cargo build --locked --release -p genio-app
+          ldd target/release/minato-ioe
+          if ldd target/release/minato-ioe | grep -q "not found"; then exit 1; fi
+          xvfb-run -a -s "-screen 0 1280x800x24" \
+            env LIBGL_ALWAYS_SOFTWARE=1 MESA_GL_VERSION_OVERRIDE=3.3 GENIO_CI_SMOKE=1 \
+            ./target/release/minato-ioe --ci-smoke
+
+      - name: Package .deb, portable .tar.gz and checksums
+        run: |
+          if ! command -v cargo-deb >/dev/null 2>&1; then
+            cargo install cargo-deb --locked
+          fi
+          cargo deb -p genio-app --no-build
+          mkdir -p release-assets/minato-ioe-linux-x86_64
+          cp target/release/minato-ioe release-assets/minato-ioe-linux-x86_64/minato-ioe
+          cp packaging/linux/README-PORTABLE.txt release-assets/minato-ioe-linux-x86_64/README.txt
+          cp LICENSE release-assets/minato-ioe-linux-x86_64/LICENSE
+          cp docs/THIRD_PARTY_NOTICES.md release-assets/minato-ioe-linux-x86_64/THIRD_PARTY_NOTICES.md
+          cp packaging/linux/minato-ioe.desktop release-assets/minato-ioe-linux-x86_64/minato-ioe.desktop
+          tar -C release-assets -czf release-assets/minato-ioe-linux-x86_64.tar.gz minato-ioe-linux-x86_64
+          cp target/debian/minato-ioe_*_amd64.deb release-assets/
+          (cd release-assets && sha256sum minato-ioe_*_amd64.deb minato-ioe-linux-x86_64.tar.gz > SHA256SUMS-linux.txt)
+          (cd release-assets && sha256sum -c SHA256SUMS-linux.txt)
+
+      - name: Upload Linux release assets
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-linux
+          path: |
+            release-assets/minato-ioe_*_amd64.deb
+            release-assets/minato-ioe-linux-x86_64.tar.gz
+            release-assets/SHA256SUMS-linux.txt
+          retention-days: 30
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [build-linux]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download Linux release assets
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: release-linux
+          path: release-files
+
+      - name: Verify SHA-256 checksums before publishing
+        run: |
+          cd release-files
+          sha256sum -c SHA256SUMS-linux.txt
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" release-files/* \
+            --title "Minato IOE ${GITHUB_REF_NAME}" \
+            --generate-notes

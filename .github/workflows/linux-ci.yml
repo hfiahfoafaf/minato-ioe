@@ -1,0 +1,217 @@
+name: Minato IOE CI (Linux Mint / Ubuntu 24.04 x86_64)
+
+on:
+  push:
+    branches: ["main", "master", "feat/**"]
+  pull_request:
+    branches: ["main", "master"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  hygiene-and-popup:
+    name: Repo Hygiene, Formatting & Popup Tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Repo hygiene check
+        run: |
+          git diff --check
+          FORBIDDEN=$(find . -not -path './.git/*' -not -path './target/*' -type f \( \
+            -name '*.exe' -o -name '*.dll' -o -name '*.rar' -o -name '*.zip' -o -name '*.7z' -o -name '*.db' \
+            -o -name 'api.inp' -o -name 'data.out' -o -name 'question.inp' -o -name 'answer.out' \
+          \))
+          if [ -n "$FORBIDDEN" ]; then
+            echo "Forbidden artifacts found in repository:"
+            echo "$FORBIDDEN"
+            exit 1
+          fi
+          echo "Repo hygiene passed."
+
+      - name: Verify popup JavaScript syntax and DOM unit tests
+        run: |
+          node --version
+          node --check crates/genio-browser/src/popup.js
+          node --test tests/popup/popup.test.mjs
+
+      - name: Ensure Rust toolchain from rust-toolchain.toml
+        run: rustup show
+
+      - name: Check Rust formatting
+        id: rustfmt
+        continue-on-error: true
+        run: cargo fmt --all -- --check
+
+      - name: Generate rustfmt patch on formatting failure
+        if: steps.rustfmt.outcome == 'failure'
+        run: |
+          cargo fmt --all
+          git diff > rustfmt.patch
+
+      - name: Upload rustfmt patch
+        if: steps.rustfmt.outcome == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-rustfmt-patch
+          path: rustfmt.patch
+          retention-days: 7
+
+      - name: Fail if formatting check failed
+        if: steps.rustfmt.outcome == 'failure'
+        run: exit 1
+
+  build-test-package:
+    name: Build, Test, GUI Smoke & Package (Linux x86_64)
+    needs: hygiene-and-popup
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install native Linux build & GUI smoke dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config ca-certificates \
+            libssl-dev libdbus-1-dev libasound2-dev \
+            libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev \
+            libx11-dev libxrandr-dev libxi-dev libxcursor-dev libxinerama-dev \
+            libwayland-dev libegl1-mesa-dev libgl1-mesa-dev libgl1-mesa-dri \
+            xvfb xauth mesa-utils dpkg-dev
+
+      - name: Ensure Rust toolchain from rust-toolchain.toml
+        run: |
+          rustup show
+          rustc --version
+          cargo --version
+
+      - name: Cache Cargo registry, tools & target directory
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: linux-ubuntu2404-x86_64-cargo-${{ hashFiles('rust-toolchain.toml', '**/Cargo.toml', 'Cargo.lock') }}
+          restore-keys: |
+            linux-ubuntu2404-x86_64-cargo-
+
+      - name: Check lockfile policy
+        id: lockfile
+        run: |
+          if [ -f Cargo.lock ]; then
+            echo "lock_flag=--locked" >> "$GITHUB_OUTPUT"
+            echo "generated=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Cargo.lock is not yet committed; generating lockfile for this run."
+            cargo generate-lockfile
+            echo "lock_flag=" >> "$GITHUB_OUTPUT"
+            echo "generated=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Clippy lints (zero warnings)
+        run: cargo clippy --workspace --all-targets ${{ steps.lockfile.outputs.lock_flag }} -- -D warnings
+
+      - name: Workspace unit & integration tests
+        run: cargo test --workspace --all-targets ${{ steps.lockfile.outputs.lock_flag }}
+
+      - name: Build Linux release binary (Glow/OpenGL profile)
+        run: cargo build ${{ steps.lockfile.outputs.lock_flag }} --release -p genio-app
+
+      - name: Audit Cargo feature graph & runtime shared libraries
+        run: |
+          echo "=== eframe feature graph ==="
+          cargo tree -e features -i eframe
+          if cargo tree -i wgpu >/dev/null 2>&1; then
+            echo "ERROR: wgpu unexpectedly included in low-resource Glow build!"
+            cargo tree -i wgpu
+            exit 1
+          fi
+          echo "=== Binary size ==="
+          stat -c '%s bytes  %n' target/release/minato-ioe
+          echo "=== Dynamic libraries (ldd) ==="
+          ldd target/release/minato-ioe
+          if ldd target/release/minato-ioe | grep -q "not found"; then
+            echo "ERROR: Unresolved shared library dependencies!"
+            exit 1
+          fi
+
+      - name: Run headless GUI smoke test under Xvfb + software OpenGL
+        run: |
+          xvfb-run -a -s "-screen 0 1280x800x24" \
+            env LIBGL_ALWAYS_SOFTWARE=1 MESA_GL_VERSION_OVERRIDE=3.3 GENIO_CI_SMOKE=1 \
+            ./target/release/minato-ioe --ci-smoke
+
+      - name: Install cargo-deb if not cached
+        run: |
+          if ! command -v cargo-deb >/dev/null 2>&1; then
+            cargo install cargo-deb --locked
+          fi
+
+      - name: Build & inspect Debian (.deb) package
+        run: |
+          cargo deb -p genio-app --no-build
+          DEB_FILE=$(ls target/debian/minato-ioe_*_amd64.deb | head -n 1)
+          echo "Built package: $DEB_FILE"
+          dpkg-deb --info "$DEB_FILE"
+          dpkg-deb --contents "$DEB_FILE"
+
+      - name: Verify clean .deb install, CLI check & uninstall preserves user data
+        run: |
+          DEB_FILE=$(ls target/debian/minato-ioe_*_amd64.deb | head -n 1)
+          mkdir -p "$HOME/.config/minato-ioe"
+          echo "preserve-user-config" > "$HOME/.config/minato-ioe/keep-test.txt"
+          sudo apt-get install -y "./$DEB_FILE"
+          /usr/bin/minato-ioe --version
+          test -f /usr/share/applications/minato-ioe.desktop
+          test -f /usr/share/icons/hicolor/256x256/apps/minato-ioe.png
+          sudo apt-get remove -y minato-ioe
+          test -f "$HOME/.config/minato-ioe/keep-test.txt"
+          rm -rf "$HOME/.config/minato-ioe"
+
+      - name: Package portable .tar.gz and SHA-256 checksums
+        run: |
+          mkdir -p dist-linux/minato-ioe-linux-x86_64
+          cp target/release/minato-ioe dist-linux/minato-ioe-linux-x86_64/minato-ioe
+          cp packaging/linux/README-PORTABLE.txt dist-linux/minato-ioe-linux-x86_64/README.txt
+          cp LICENSE dist-linux/minato-ioe-linux-x86_64/LICENSE
+          cp docs/THIRD_PARTY_NOTICES.md dist-linux/minato-ioe-linux-x86_64/THIRD_PARTY_NOTICES.md
+          cp packaging/linux/minato-ioe.desktop dist-linux/minato-ioe-linux-x86_64/minato-ioe.desktop
+          tar -C dist-linux -czf dist-linux/minato-ioe-linux-x86_64.tar.gz minato-ioe-linux-x86_64
+          cp target/debian/minato-ioe_*_amd64.deb dist-linux/
+          (cd dist-linux && sha256sum minato-ioe_*_amd64.deb minato-ioe-linux-x86_64.tar.gz > SHA256SUMS.txt)
+          cat dist-linux/SHA256SUMS.txt
+
+      - name: Upload Linux CI build artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: minato-ioe-linux-x86_64
+          path: |
+            dist-linux/minato-ioe_*_amd64.deb
+            dist-linux/minato-ioe-linux-x86_64.tar.gz
+            dist-linux/SHA256SUMS.txt
+          retention-days: 14
+
+      - name: Upload generated Cargo.lock when not yet committed
+        if: steps.lockfile.outputs.generated == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: generated-cargo-lock
+          path: Cargo.lock
+          retention-days: 14

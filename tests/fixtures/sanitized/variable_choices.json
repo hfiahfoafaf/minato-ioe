@@ -1,0 +1,50 @@
+{
+  "code": 0,
+  "data": {
+    "excersiseName": "Variable Choices & XSS Edge Cases",
+    "token": "[REDACTED_FAKE_TOKEN]",
+    "user": {
+      "AccountId": 0,
+      "AccountName": "synthetic_tester",
+      "FullName": "[REDACTED]"
+    },
+    "game": {
+      "question": [
+        {
+          "id": 3001,
+          "content": { "dataType": 0, "content": "0 choices open question" },
+          "ans": []
+        },
+        {
+          "id": 3002,
+          "content": { "dataType": 0, "content": "2 choices" },
+          "ans": [
+            { "dataType": 0, "content": "True" },
+            { "dataType": 0, "content": "False" }
+          ]
+        },
+        {
+          "id": 3003,
+          "content": { "dataType": 0, "content": "3 choices with XSS <img src=x onerror=\"alert(1)\"><iframe src=\"https://evil.invalid\"></iframe>" },
+          "ans": [
+            { "dataType": 0, "content": "One" },
+            { "dataType": 0, "content": "Two" },
+            { "dataType": 0, "content": "Three" }
+          ]
+        },
+        {
+          "id": 3004,
+          "Description": { "dataType": 2, "content": "javascript:alert(2)" },
+          "content": { "dataType": 0, "content": "5 choices + unsafe media" },
+          "ans": [
+            { "dataType": 0, "content": "A1" },
+            { "dataType": 0, "content": "B2" },
+            { "dataType": 0, "content": "C3" },
+            { "dataType": 0, "content": "D4" },
+            { "dataType": 0, "content": "E5" }
+          ]
+        }
+      ]
+    }
+  }
+}

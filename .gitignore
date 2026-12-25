@@ -1,0 +1,33 @@
+# Rust build artifacts
+/target/
+**/*.rs.bk
+*.pdb
+
+# Local runtime & user data (never commit)
+*.db
+*.db-wal
+*.db-shm
+*.log
+*.bak
+*.corrupt-*
+config.local.toml
+secrets/
+
+# Legacy binaries, archives, and unsanitized dumps
+*.exe
+*.dll
+*.rar
+*.7z
+*.zip
+api.inp
+data.out
+question.inp
+answer.out
+.env
+.env.*
+
+# IDE / OS
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

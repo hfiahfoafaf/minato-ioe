@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Minato IOE
+GenericName=AI Study Assistant
+Comment=Lightweight native Linux desktop study assistant and IOE exam companion
+Exec=minato-ioe
+Icon=minato-ioe
+Terminal=false
+Categories=Utility;Education;
+Keywords=minato;ioe;study;exam;ai;assistant;
+StartupNotify=true
+StartupWMClass=minato-ioe

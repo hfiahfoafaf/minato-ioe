@@ -1,0 +1,142 @@
+name: Minato IOE CI (Windows x64)
+
+on:
+  push:
+    branches: ["main", "master", "feat/**"]
+  pull_request:
+    branches: ["main", "master"]
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  security-hygiene:
+    name: Security & Repo Hygiene
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Ensure no legacy binaries or secrets are committed
+        shell: pwsh
+        run: |
+          $forbidden = Get-ChildItem -Recurse -File | Where-Object {
+            $_.FullName -notmatch '[\\/]\.git[\\/]' -and (
+              $_.Extension -in @('.exe', '.dll', '.rar', '.zip', '.7z', '.db') -or
+              $_.Name -in @('api.inp', 'data.out', 'question.inp', 'answer.out')
+            )
+          }
+          if ($forbidden) {
+            $forbidden | ForEach-Object { Write-Error "Forbidden artifact in repo: $($_.FullName)" }
+            exit 1
+          }
+          Write-Host "Repo hygiene passed."
+
+  build-and-test:
+    name: Build & Test (Windows x64)
+    needs: security-hygiene
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Cargo registry & build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.toml', '**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
+
+      - name: Clippy lints
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Run workspace unit & integration tests
+        run: cargo test --workspace --all-targets
+
+      - name: Build release binary
+        run: cargo build --release -p genio-app
+
+      - name: Package portable and installer release artifacts
+        shell: pwsh
+        run: |
+          $dist = "dist-portable"
+          New-Item -ItemType Directory -Force -Path $dist | Out-Null
+          Copy-Item "target/release/minato-ioe.exe" "$dist/MinatoIOE.exe"
+          Copy-Item "README.md" "$dist/README.md"
+          Copy-Item "CHANGELOG.md" "$dist/CHANGELOG.md"
+          Copy-Item "docs/THIRD_PARTY_NOTICES.md" "$dist/THIRD_PARTY_NOTICES.md"
+          $sizeMb = [Math]::Round((Get-Item "$dist/MinatoIOE.exe").Length / 1MB, 2)
+          Write-Host "Built MinatoIOE.exe size: $sizeMb MB"
+          Compress-Archive -Path "$dist/*" -DestinationPath "MinatoIOE-Portable-x64.zip" -Force
+
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            $cmd = Get-Command iscc -ErrorAction SilentlyContinue
+            if ($cmd) { $iscc = $cmd.Source }
+          }
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress | Out-Null
+            $cmd = Get-Command iscc -ErrorAction SilentlyContinue
+            if ($cmd) { $iscc = $cmd.Source }
+          }
+          if (Test-Path $iscc) {
+            & $iscc "installer\genio.iss"
+          } else {
+            Write-Error "Inno Setup ISCC.exe not found"
+            exit 1
+          }
+
+          $hashExe = (Get-FileHash "$dist/MinatoIOE.exe" -Algorithm SHA256).Hash.ToLowerInvariant()
+          $hashZip = (Get-FileHash "MinatoIOE-Portable-x64.zip" -Algorithm SHA256).Hash.ToLowerInvariant()
+          $hashSetup = (Get-FileHash "dist-installer/MinatoIOE-Setup-x64.exe" -Algorithm SHA256).Hash.ToLowerInvariant()
+          @(
+            "$hashExe  MinatoIOE.exe"
+            "$hashZip  MinatoIOE-Portable-x64.zip"
+            "$hashSetup  MinatoIOE-Setup-x64.exe"
+          ) | Out-File -FilePath "SHA256SUMS.txt" -Encoding ascii
+          Get-Content "SHA256SUMS.txt"
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: MinatoIOE-Release-Windows-x64
+          path: |
+            MinatoIOE-Portable-x64.zip
+            dist-installer/MinatoIOE-Setup-x64.exe
+            SHA256SUMS.txt
+
+  formatting:
+    name: Rustfmt Check
+    needs: security-hygiene
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - name: Check formatting
+        shell: pwsh
+        run: |
+          cargo fmt --all -- --check
+          if ($LASTEXITCODE -ne 0) {
+            cargo fmt --all
+            git diff > rustfmt.patch
+            Write-Error "Formatting check failed. See uploaded rustfmt.patch."
+            exit 1
+          }
+      - name: Upload rustfmt patch on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rustfmt-patch
+          path: rustfmt.patch

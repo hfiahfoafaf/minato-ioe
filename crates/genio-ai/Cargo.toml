@@ -1,0 +1,18 @@
+[package]
+name = "genio-ai"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+chrono = { workspace = true }
+genio-domain = { path = "../genio-domain" }
+genio-providers = { path = "../genio-providers" }
+genio-secrets = { path = "../genio-secrets" }
+genio-storage = { path = "../genio-storage" }
+genio-telemetry = { path = "../genio-telemetry" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+tokio-util = { workspace = true }
+uuid = { workspace = true }

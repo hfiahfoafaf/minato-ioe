@@ -1,0 +1,6 @@
+[build]
+# Keep Windows target builds deterministic and clean
+rustc-wrapper = ""
+
+[net]
+git-fetch-with-cli = true

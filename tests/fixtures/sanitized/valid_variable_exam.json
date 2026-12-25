@@ -1,0 +1,98 @@
+{
+  "code": 0,
+  "message": "Thực hiện thành công",
+  "IsSuccessed": true,
+  "HaveError": false,
+  "data": {
+    "idExam": 1001,
+    "subjectName": "English",
+    "excersiseName": "Sample Practice",
+    "examTime": 1200,
+    "user": {
+      "AccountType": 0,
+      "AccountId": 0,
+      "AccountName": "redacted_user",
+      "FullName": "[REDACTED]",
+      "GradeLevel": 11,
+      "round": 5,
+      "Level": 5,
+      "Point": 0,
+      "provinName": null
+    },
+    "token": "[REDACTED_FAKE_TOKEN_SHOULD_BE_STRIPPED]",
+    "token_expired": false,
+    "game": {
+      "ExamType": 1,
+      "examCode": "SAMPLE-001",
+      "gameId": 42,
+      "examKey": "SYNTHETIC-KEY-001",
+      "totalPoint": 30,
+      "question": [
+        {
+          "id": 9001,
+          "Point": 10,
+          "type": 10,
+          "exerciseFormat": 3,
+          "STT": 1,
+          "Description": {
+            "dataType": 2,
+            "type": 2,
+            "content": "https://cdn.example.invalid/audio/sample-q1.mp3"
+          },
+          "content": {
+            "dataType": 0,
+            "type": 0,
+            "content": "Who is speaking in the sample dialogue?"
+          },
+          "ans": [
+            { "dataType": 0, "type": 0, "content": "A teacher" },
+            { "dataType": 0, "type": 0, "content": "A doctor" },
+            { "dataType": 0, "type": 0, "content": "An engineer" },
+            { "dataType": 0, "type": 0, "content": "A student" }
+          ],
+          "tans": [],
+          "tansDB": null
+        },
+        {
+          "id": 9002,
+          "Point": 10,
+          "type": 10,
+          "exerciseFormat": 0,
+          "STT": 2,
+          "Description": {
+            "dataType": 0,
+            "type": 0,
+            "content": "<b>Read carefully:</b> <script>alert(1)</script> Choose the best option."
+          },
+          "content": {
+            "dataType": 0,
+            "type": 0,
+            "content": "Tiếng Việt & Unicode punctuation — “example”."
+          },
+          "ans": [
+            { "dataType": 0, "type": 0, "content": "Option alpha" },
+            { "dataType": 0, "type": 0, "content": "Option beta" }
+          ],
+          "tans": [],
+          "tansDB": null
+        },
+        {
+          "id": 9003,
+          "Point": 10,
+          "type": 99,
+          "exerciseFormat": 7,
+          "STT": 3,
+          "Description": null,
+          "content": {
+            "dataType": 0,
+            "type": 0,
+            "content": "Open-ended question with 0 choices and unknown fields."
+          },
+          "ans": [],
+          "customExtraField": "preserved_safely",
+          "apiKey": "fake-secret-must-redact"
+        }
+      ]
+    }
+  }
+}

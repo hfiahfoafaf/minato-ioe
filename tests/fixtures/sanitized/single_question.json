@@ -1,0 +1,30 @@
+{
+  "code": 0,
+  "message": "OK",
+  "IsSuccessed": true,
+  "HaveError": false,
+  "data": {
+    "idExam": 2001,
+    "excersiseName": "Single Question Fixture",
+    "game": {
+      "examKey": "SINGLE-001",
+      "question": [
+        {
+          "id": "sq-1",
+          "Point": 10,
+          "type": 1,
+          "exerciseFormat": 1,
+          "content": {
+            "dataType": 0,
+            "content": "Choose the correct synonym of 'rapid'."
+          },
+          "ans": [
+            { "dataType": 0, "content": "Slow" },
+            { "dataType": 0, "content": "Fast" },
+            { "dataType": 0, "content": "Heavy" }
+          ]
+        }
+      ]
+    }
+  }
+}
