@@ -138,8 +138,8 @@ pub fn render_overview(
                         ui.label(
                             RichText::new(tr(
                                 lang,
-                                "Chưa phát hiện Chromium/Chrome/Edge/Brave. Dùng Import JSON hoặc chỉ định đường dẫn ở trang Capture.",
-                                "No Chromium/Chrome/Edge/Brave detected. Use Import JSON or pick a browser path in Capture.",
+                                "Chưa phát hiện Firefox/Chromium/Chrome/Edge/Brave/Vivaldi/Opera. Dùng Import JSON hoặc chỉ định đường dẫn ở trang Capture.",
+                                "No Firefox/Chromium/Chrome/Edge/Brave/Vivaldi/Opera detected. Use Import JSON or pick a browser path in Capture.",
                             ))
                             .color(tokens.text_secondary),
                         );

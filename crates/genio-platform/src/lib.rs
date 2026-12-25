@@ -12,7 +12,8 @@ use thiserror::Error;
 
 pub use autostart::{is_autostart_enabled, set_autostart};
 pub use browser_discovery::{
-    BrowserCandidate, BrowserKind, discover_installed_browsers, validate_custom_browser_executable,
+    BrowserCandidate, BrowserKind, BrowserProtocol, discover_installed_browsers,
+    validate_custom_browser_executable,
 };
 pub use instance_lock::{
     SingleInstanceGuard, acquire_single_instance_lock, acquire_single_instance_lock_at,

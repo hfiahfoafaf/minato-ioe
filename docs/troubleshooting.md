@@ -8,19 +8,19 @@
   3. Click **Retry Secret Service** in Minato IOE Overview, AI Providers, or Diagnostics.
 
 ## 2. Browser Capture cannot detect a browser (`NO_BROWSER_FOUND`)
-- **Cause:** Minato IOE requires a Chromium-family browser supporting Chrome DevTools Protocol (`google-chrome`, `chromium`, `chromium-browser`, `microsoft-edge`, or `brave-browser`). Firefox is intentionally not listed.
+- **Cause:** No supported browser executable was found on `PATH` or standard install locations. Minato IOE supports **Firefox / Firefox ESR / LibreWolf / Floorp / Zen / Waterfox** (via W3C WebDriver BiDi) and **Chrome / Chromium / Edge / Brave / Vivaldi / Opera** (via CDP).
 - **Fix:**
-  - Install Chromium or Chrome (`sudo apt install chromium` or official `.deb`), then click **Rescan** in Capture; OR
-  - Enter the full executable path in Capture / Settings → Custom executable; OR
+  - Install Firefox (`sudo apt install firefox`, preinstalled on Linux Mint) or Chromium/Chrome, then click **Rescan** in Capture; OR
+  - Click **Browse...** (or type the full executable path) in Capture → Custom browser path; OR
   - Use **Import JSON** (file picker, drag-and-drop, or paste JSON) — works completely without any browser.
 
 ## 3. Native File Picker unavailable on Linux Mint
 - **Cause:** `rfd` uses XDG Desktop Portal by default on Linux.
 - **Fix:** Ensure `xdg-desktop-portal` and `xdg-desktop-portal-gtk` are installed (`sudo apt install xdg-desktop-portal xdg-desktop-portal-gtk`). As an immediate fallback, paste JSON directly into Capture or drag-and-drop a `.json` file onto the Minato IOE window.
 
-## 4. CDP Startup Timeout (`CDP_PORT_TIMEOUT` / `CDP_CONNECT_TIMEOUT`)
-- **Cause:** The dedicated browser profile (`~/.local/share/minato-ioe/browser-profile`) failed to write `DevToolsActivePort` within the timeout, or a Snap/Flatpak sandbox restricted access to `--user-data-dir`.
-- **Fix:** Prefer a native `.deb` Chromium/Chrome installation over sandboxed browser packages, close stuck browser sessions via **Stop Capture**, or use **Import JSON**.
+## 4. Browser Startup Timeout (`CDP_PORT_TIMEOUT` / `BIDI_PORT_TIMEOUT`)
+- **Cause:** The dedicated browser profile (`~/.local/share/minato-ioe/browser-profile` for Chromium or `~/.local/share/minato-ioe/browser-profile-firefox` for Firefox) failed to expose its loopback remote debugging port within the timeout, or a Snap/Flatpak sandbox restricted profile access.
+- **Fix:** Prefer a native `.deb` Firefox or Chromium/Chrome installation over sandboxed packages, verify Firefox is version `>= 129` (WebDriver BiDi support), close stuck Minato IOE browser windows via **Stop Capture**, or use **Import JSON**.
 
 ## 5. OpenGL / Software Rendering on Older Intel GPUs (ThinkPad X250 / HD 5500)
 - **Cause:** Minato IOE uses the lightweight `egui_glow` OpenGL backend by default.

@@ -1,3 +1,5 @@
+mod bidi;
+
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -22,11 +24,12 @@ use url::Url;
 use uuid::Uuid;
 
 pub use genio_platform::{
-    BrowserCandidate, BrowserKind, discover_installed_browsers, validate_custom_browser_executable,
+    BrowserCandidate, BrowserKind, BrowserProtocol, discover_installed_browsers,
+    validate_custom_browser_executable,
 };
 
-const POPUP_SCRIPT: &str = include_str!("popup.js");
-const POPUP_DESTROY_EXPR: &str = "if (window.__genioPopup && typeof window.__genioPopup.destroy === 'function') { window.__genioPopup.destroy(); }";
+pub(crate) const POPUP_SCRIPT: &str = include_str!("popup.js");
+pub(crate) const POPUP_DESTROY_EXPR: &str = "if (window.__genioPopup && typeof window.__genioPopup.destroy === 'function') { window.__genioPopup.destroy(); }";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct BrowserPopupPair {
@@ -145,6 +148,86 @@ impl ChromiumCdpBrowserAdapter {
         for id in ids {
             let _ = self.stop(id).await;
         }
+    }
+
+    async fn start_firefox_bidi(
+        &self,
+        candidate: BrowserCandidate,
+        config: CaptureConfig,
+        state_tx: mpsc::Sender<CaptureState>,
+        payload_tx: mpsc::Sender<CapturedPayload>,
+    ) -> Result<CaptureSession, GenioError> {
+        let ff_profile = bidi::firefox_profile_dir(&config.profile_dir);
+        let session_id = Uuid::new_v4();
+        let cancel = CancellationToken::new();
+
+        let (endpoint, child_opt) =
+            if let Some(existing) = bidi::probe_existing_bidi_endpoint(&ff_profile).await {
+                self.logs.push(
+                    LogLevel::Info,
+                    "Browser",
+                    None,
+                    &format!(
+                        "Re-attaching to active Minato IOE Firefox BiDi loopback port {}",
+                        existing.port
+                    ),
+                );
+                (existing, None)
+            } else {
+                let _ = state_tx.send(CaptureState::LaunchingBrowser).await;
+                let (ep, child) =
+                    bidi::launch_firefox_bidi(&candidate, &ff_profile, &cancel).await?;
+                (ep, Some(child))
+            };
+
+        let bidi_port = endpoint.port;
+        let child_arc = Arc::new(Mutex::new(child_opt));
+        {
+            let mut guard = self.sessions.lock().await;
+            guard.insert(
+                session_id,
+                ActiveSession {
+                    cancel: cancel.clone(),
+                    child: child_arc.clone(),
+                },
+            );
+        }
+
+        let logs = self.logs.clone();
+        let sessions = self.sessions.clone();
+        let popup_rx = self.popup_tx.subscribe();
+        tokio::spawn(async move {
+            let _ = state_tx.send(CaptureState::WaitingForUser).await;
+            let res = bidi::run_bidi_loop(
+                endpoint,
+                config,
+                state_tx.clone(),
+                payload_tx,
+                popup_rx,
+                cancel.clone(),
+                logs.clone(),
+            )
+            .await;
+
+            if let Err(e) = res {
+                let d = e.details();
+                logs.push(LogLevel::Warn, "Browser", None, &d.technical_detail);
+                let _ = state_tx.send(CaptureState::Failed(d.user_message)).await;
+            } else {
+                let _ = state_tx.send(CaptureState::Stopped).await;
+            }
+
+            if let Some(mut child) = child_arc.lock().await.take() {
+                terminate_child_tree(&mut child, Duration::from_secs(3)).await;
+            }
+            sessions.lock().await.remove(&session_id);
+        });
+
+        Ok(CaptureSession {
+            id: session_id,
+            cdp_port: bidi_port,
+            browser_name: candidate.display_name,
+        })
     }
 }
 
@@ -403,10 +486,17 @@ impl BrowserCapture for ChromiumCdpBrowserAdapter {
         .ok_or_else(|| GenioError::Capture {
             code: "NO_BROWSER_FOUND".to_string(),
             user_message:
-                "Không tìm thấy trình duyệt Chromium/Chrome/Edge/Brave hợp lệ. Bạn có thể chọn đường dẫn trình duyệt hoặc dùng Import JSON."
+                "Không tìm thấy trình duyệt được hỗ trợ (Firefox/LibreWolf/Floorp/Zen hoặc Chrome/Chromium/Edge/Brave/Vivaldi/Opera). Bạn có thể chọn đường dẫn trình duyệt hoặc dùng Import JSON."
                     .to_string(),
-            technical_detail: "no supported Chromium-family executable detected".to_string(),
+            technical_detail: "no supported Chromium or Firefox-family executable detected"
+                .to_string(),
         })?;
+
+        if candidate.protocol == BrowserProtocol::FirefoxBiDi {
+            return self
+                .start_firefox_bidi(candidate, config, state_tx, payload_tx)
+                .await;
+        }
 
         std::fs::create_dir_all(&config.profile_dir).map_err(|e| GenioError::Capture {
             code: "PROFILE_DIR_FAILED".to_string(),
@@ -557,6 +647,13 @@ fn select_candidate(
         "chromium" => Some(BrowserKind::Chromium),
         "edge" => Some(BrowserKind::Edge),
         "brave" => Some(BrowserKind::Brave),
+        "vivaldi" => Some(BrowserKind::Vivaldi),
+        "opera" => Some(BrowserKind::Opera),
+        "firefox" => Some(BrowserKind::Firefox),
+        "librewolf" => Some(BrowserKind::LibreWolf),
+        "floorp" => Some(BrowserKind::Floorp),
+        "zen" => Some(BrowserKind::Zen),
+        "waterfox" => Some(BrowserKind::Waterfox),
         _ => None,
     };
 
@@ -669,7 +766,7 @@ pub fn is_allowed_page_url(url_str: &str, allowed_domains: &[String]) -> bool {
     })
 }
 
-fn build_popup_eval_expr(state: Option<&BrowserPopupState>) -> String {
+pub(crate) fn build_popup_eval_expr(state: Option<&BrowserPopupState>) -> String {
     match state {
         Some(st) => {
             let state_json = serde_json::to_string(st).unwrap_or_else(|_| "null".to_string());

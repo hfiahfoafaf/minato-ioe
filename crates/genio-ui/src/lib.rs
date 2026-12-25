@@ -621,7 +621,7 @@ impl eframe::App for GenioEguiApp {
                                 CaptureState::Failed(_) => tokens.status_danger,
                                 _ => tokens.text_disabled,
                             };
-                            ui.label(RichText::new("● Browser CDP").small().color(browser_col));
+                            ui.label(RichText::new("● Browser").small().color(browser_col));
                             let api_ok = snap.config.providers.iter().any(|p| {
                                 p.enabled
                                     && (p.auth_mode == AuthMode::None

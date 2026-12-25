@@ -99,7 +99,7 @@ pub fn render_settings(
                         RichText::new(tr(
                             lang,
                             "Trình duyệt CDP & Mặc định AI",
-                            "Browser CDP & AI Defaults",
+                            "Browser Capture & AI Defaults",
                         ))
                         .size(15.0)
                         .strong(),

@@ -86,7 +86,7 @@ pub fn render_capture(
                 card_frame(tokens).show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.label(
-                            RichText::new("Browser CDP (127.0.0.1)")
+                            RichText::new("Browser Capture (127.0.0.1)")
                                 .size(15.0)
                                 .strong(),
                         );
@@ -116,8 +116,8 @@ pub fn render_capture(
                         ui.label(
                             RichText::new(tr(
                                 lang,
-                                "Không phát hiện Chromium/Chrome/Edge/Brave trên PATH. Bạn có thể chọn đường dẫn executable bên dưới hoặc dùng Import JSON.",
-                                "No Chromium/Chrome/Edge/Brave detected on PATH. Pick an executable below or use Import JSON.",
+                                "Không phát hiện Firefox/LibreWolf/Floorp/Zen hoặc Chrome/Chromium/Edge/Brave/Vivaldi/Opera trên PATH. Bạn có thể chọn đường dẫn trình duyệt bên dưới hoặc dùng Import JSON.",
+                                "No Firefox/LibreWolf/Floorp/Zen or Chrome/Chromium/Edge/Brave/Vivaldi/Opera detected on PATH. Pick an executable below or use Import JSON.",
                             ))
                             .color(tokens.status_warning),
                         );
@@ -125,8 +125,9 @@ pub fn render_capture(
                         for b in &snap.discovered_browsers {
                             ui.label(
                                 RichText::new(format!(
-                                    "• {} — {}",
+                                    "• {} [{}] — {}",
                                     b.display_name,
+                                    b.protocol.label(),
                                     b.executable_path.display()
                                 ))
                                 .small()
@@ -143,7 +144,17 @@ pub fn render_capture(
                         );
                         let mut selected_browser = snap.config.capture.browser.clone();
                         let mut changed_pref = false;
-                        for b in ["auto", "chrome", "chromium", "edge", "brave"] {
+                        let mut choices: Vec<&str> = vec![
+                            "auto", "firefox", "chrome", "chromium", "edge", "brave", "vivaldi",
+                            "opera",
+                        ];
+                        for b in &snap.discovered_browsers {
+                            let key = b.kind.pref_key();
+                            if key != "custom" && !choices.contains(&key) {
+                                choices.push(key);
+                            }
+                        }
+                        for b in choices {
                             if ui.selectable_label(selected_browser == b, b).clicked() {
                                 selected_browser = b.to_string();
                                 changed_pref = true;
@@ -165,17 +176,24 @@ pub fn render_capture(
                             egui::TextEdit::singleline(&mut local.custom_browser_input)
                                 .hint_text(tr(
                                     lang,
-                                    "Đường dẫn Chromium tùy chọn (ví dụ /usr/bin/chromium)...",
-                                    "Optional Chromium binary path (e.g. /usr/bin/chromium)...",
+                                    "Đường dẫn trình duyệt tùy chọn (ví dụ /usr/bin/firefox hoặc /usr/bin/chromium)...",
+                                    "Optional browser path (e.g. /usr/bin/firefox or /usr/bin/chromium)...",
                                 ))
                                 .desired_width(240.0),
                         );
                         if ui
+                            .small_button(tr(lang, "Chọn file...", "Browse..."))
+                            .clicked()
+                            && let Some(path) = rfd::FileDialog::new().pick_file()
+                        {
+                            local.custom_browser_input = path.display().to_string();
+                        }
+                        if ui
                             .small_button(tr(lang, "Áp dụng", "Apply"))
                             .on_hover_text(tr(
                                 lang,
-                                "Lưu đường dẫn trình duyệt Chromium và kiểm tra lại",
-                                "Save custom Chromium path and re-scan",
+                                "Lưu đường dẫn trình duyệt (Firefox/Gecko hoặc Chromium) và kiểm tra lại",
+                                "Save custom browser path (Firefox/Gecko or Chromium) and re-scan",
                             ))
                             .clicked()
                         {
