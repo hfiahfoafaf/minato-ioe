@@ -215,34 +215,33 @@ mod tests {
 
     #[test]
     fn honors_absolute_xdg_vars_and_ignores_relative_values() {
-        let home = PathBuf::from("/home/tester");
+        let root = std::env::temp_dir().join("minato-xdg-test");
+        let home = root.join("home");
+        let custom_cfg = root.join("cfg");
+        let custom_cache = root.join("cache");
+        let custom_run = root.join("run");
         let paths = AppPaths::resolve_linux_with_env(
             &home,
-            Some(PathBuf::from("/custom/cfg")),
+            Some(custom_cfg.clone()),
             Some(PathBuf::from("relative/data")),
             Some(PathBuf::from("")),
-            Some(PathBuf::from("/custom/cache")),
-            Some(PathBuf::from("/run/user/1000")),
+            Some(custom_cache.clone()),
+            Some(custom_run.clone()),
         );
 
-        assert_eq!(paths.config_dir, PathBuf::from("/custom/cfg/minato-ioe"));
-        assert_eq!(
-            paths.autostart_file,
-            PathBuf::from("/custom/cfg/autostart/minato-ioe.desktop")
-        );
-        assert_eq!(
-            paths.data_dir,
-            PathBuf::from("/home/tester/.local/share/minato-ioe")
-        );
-        assert_eq!(
-            paths.state_dir,
-            PathBuf::from("/home/tester/.local/state/minato-ioe")
-        );
-        assert_eq!(paths.cache_dir, PathBuf::from("/custom/cache/minato-ioe"));
-        assert_eq!(
-            paths.runtime_dir,
-            PathBuf::from("/run/user/1000/minato-ioe")
-        );
+        let expected_cfg = custom_cfg.join("minato-ioe");
+        let expected_autostart = custom_cfg.join("autostart").join("minato-ioe.desktop");
+        let expected_data = home.join(".local").join("share").join("minato-ioe");
+        let expected_state = home.join(".local").join("state").join("minato-ioe");
+        let expected_cache = custom_cache.join("minato-ioe");
+        let expected_run = custom_run.join("minato-ioe");
+
+        assert_eq!(paths.config_dir, expected_cfg);
+        assert_eq!(paths.autostart_file, expected_autostart);
+        assert_eq!(paths.data_dir, expected_data);
+        assert_eq!(paths.state_dir, expected_state);
+        assert_eq!(paths.cache_dir, expected_cache);
+        assert_eq!(paths.runtime_dir, expected_run);
     }
 
     #[test]

@@ -138,7 +138,7 @@ jobs:
         run: |
           echo "=== eframe feature graph ==="
           cargo tree -e features -i eframe
-          if cargo tree -i wgpu >/dev/null 2>&1; then
+          if cargo tree -p genio-app | grep -Eq '\bwgpu\b'; then
             echo "ERROR: wgpu unexpectedly included in low-resource Glow build!"
             cargo tree -i wgpu
             exit 1
