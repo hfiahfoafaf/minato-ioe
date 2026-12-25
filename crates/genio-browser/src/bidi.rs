@@ -476,6 +476,8 @@ where
                     }
                 }
                 let _ = send_bidi_cmd(&mut ws, &mut next_cmd_id, "session.end", json!({})).await;
+                let _ = ws.flush().await;
+                let _ = ws.close().await;
                 break;
             }
             _ = popup_changed => {
@@ -746,7 +748,7 @@ mod tests {
         let addr = listener.local_addr().unwrap();
         let (seen_tx, mut seen_rx) = mpsc::channel::<String>(16);
 
-        tokio::spawn(async move {
+        let server_handle = tokio::spawn(async move {
             let (stream, _) = listener.accept().await.unwrap();
             let mut ws = tokio_tungstenite::accept_async(stream).await.unwrap();
 
@@ -972,6 +974,7 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(80)).await;
         cancel.cancel();
         let _ = handle.await;
+        let _ = tokio::time::timeout(Duration::from_secs(2), server_handle).await;
 
         let mut saw_preload = false;
         let mut saw_popup_answer = false;
