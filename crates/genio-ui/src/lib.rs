@@ -562,7 +562,7 @@ impl eframe::App for GenioEguiApp {
                         (NavPage::Overview, "◈", tr(lang, "Tổng quan", "Overview")),
                         (NavPage::Capture, "◎", tr(lang, "Thu thập", "Capture")),
                         (NavPage::Questions, "▤", tr(lang, "Câu hỏi", "Questions")),
-                        (NavPage::Results, "✦", tr(lang, "Đáp án", "Answers")),
+                        (NavPage::Results, "◆", tr(lang, "Đáp án", "Answers")),
                         (NavPage::History, "◷", tr(lang, "Lịch sử", "History")),
                     ];
                     for (page, icon, title) in nav_items {
@@ -585,9 +585,9 @@ impl eframe::App for GenioEguiApp {
                     ui.add_space(4.0);
 
                     for (page, icon, title) in [
-                        (NavPage::Providers, "⌘", "AI Providers"),
-                        (NavPage::Logs, "☷", "Diagnostics"),
-                        (NavPage::Settings, "⚙", tr(lang, "Cài đặt", "Settings")),
+                        (NavPage::Providers, "◉", "AI Providers"),
+                        (NavPage::Logs, "≡", "Diagnostics"),
+                        (NavPage::Settings, "▣", tr(lang, "Cài đặt", "Settings")),
                     ] {
                         let text = if compact {
                             icon.to_string()

@@ -1,5 +1,41 @@
-use egui::{Color32, CornerRadius, Stroke, Visuals};
+use std::sync::Arc;
+
+use egui::{Color32, CornerRadius, FontData, FontDefinitions, FontFamily, Stroke, Visuals};
 use genio_domain::ThemeMode;
+
+const NOTO_SANS_REGULAR: &[u8] = include_bytes!("../../../assets/fonts/NotoSans-Regular.ttf");
+const NOTO_SANS_MONO_REGULAR: &[u8] =
+    include_bytes!("../../../assets/fonts/NotoSansMono-Regular.ttf");
+
+/// Builds egui font definitions with bundled Noto Sans and Noto Sans Mono
+/// so full Vietnamese diacritics and geometric UI symbols render cleanly
+/// on Linux Mint, other Linux distros, and Windows without system font drift.
+pub fn build_font_definitions() -> FontDefinitions {
+    let mut fonts = FontDefinitions::default();
+    fonts.font_data.insert(
+        "noto_sans".to_owned(),
+        Arc::new(FontData::from_static(NOTO_SANS_REGULAR)),
+    );
+    fonts.font_data.insert(
+        "noto_sans_mono".to_owned(),
+        Arc::new(FontData::from_static(NOTO_SANS_MONO_REGULAR)),
+    );
+
+    let proportional = fonts.families.entry(FontFamily::Proportional).or_default();
+    proportional.insert(0, "noto_sans_mono".to_owned());
+    proportional.insert(0, "noto_sans".to_owned());
+
+    let monospace = fonts.families.entry(FontFamily::Monospace).or_default();
+    monospace.insert(0, "noto_sans".to_owned());
+    monospace.insert(0, "noto_sans_mono".to_owned());
+
+    fonts
+}
+
+/// Installs bundled Vietnamese-capable fonts into the egui context once at startup.
+pub fn configure_fonts(ctx: &egui::Context) {
+    ctx.set_fonts(build_font_definitions());
+}
 
 /// Semantic design tokens for GENIO Desktop ("Graphite Night" dark / "Cloud Paper" light).
 #[derive(Debug, Clone, Copy)]
@@ -208,5 +244,23 @@ mod tests {
                 "danger label on surface_1 for {mode:?}"
             );
         }
+    }
+
+    #[test]
+    fn bundled_vietnamese_fonts_are_configured_first() {
+        let fonts = build_font_definitions();
+        assert!(fonts.font_data.contains_key("noto_sans"));
+        assert!(fonts.font_data.contains_key("noto_sans_mono"));
+
+        let prop = fonts.families.get(&FontFamily::Proportional).unwrap();
+        assert_eq!(prop.first().map(String::as_str), Some("noto_sans"));
+        assert_eq!(prop.get(1).map(String::as_str), Some("noto_sans_mono"));
+
+        let mono = fonts.families.get(&FontFamily::Monospace).unwrap();
+        assert_eq!(mono.first().map(String::as_str), Some("noto_sans_mono"));
+        assert_eq!(mono.get(1).map(String::as_str), Some("noto_sans"));
+
+        let ctx = egui::Context::default();
+        configure_fonts(&ctx);
     }
 }

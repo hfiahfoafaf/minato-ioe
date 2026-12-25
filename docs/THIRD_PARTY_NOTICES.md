@@ -5,6 +5,9 @@ Minato IOE is built with Rust and open-source crates. Development-only LeanREA d
 ## Vendored Upstream Attribution (Development Toolkit)
 - **LeanREA** (`https://github.com/aicodeking/leanrea`) — MIT License, Copyright (c) 2026 AICodeKing.
 
+## Bundled Fonts
+- **Noto Sans & Noto Sans Mono** (`https://github.com/notofonts/latin-greek-cyrillic`) — SIL Open Font License 1.1 (`OFL-1.1`), Copyright 2010–2020 Google LLC. Full license text included at `assets/fonts/NOTO-OFL-1.1.txt`.
+
 ## Core Runtime Dependencies (Rust Crates)
 - `eframe` / `egui` (Glow/OpenGL backend, X11 + Wayland + AccessKit) — MIT OR Apache-2.0
 - `tokio` / `tokio-util` — MIT

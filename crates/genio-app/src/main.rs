@@ -141,7 +141,8 @@ fn main() -> eframe::Result {
     let run_result = eframe::run_native(
         "Minato IOE",
         native_options,
-        Box::new(move |_cc| {
+        Box::new(move |cc| {
+            genio_ui::theme::configure_fonts(&cc.egui_ctx);
             Ok(Box::new(GenioEguiApp::with_ci_smoke(
                 controller, handle, smoke_cfg,
             )))

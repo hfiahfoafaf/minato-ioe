@@ -43,4 +43,5 @@ assets = [
     ["../../assets/icons/minato-ioe-128.png", "usr/share/icons/hicolor/128x128/apps/minato-ioe.png", "644"],
     ["../../assets/icons/minato-ioe-256.png", "usr/share/icons/hicolor/256x256/apps/minato-ioe.png", "644"],
     ["../../docs/THIRD_PARTY_NOTICES.md", "usr/share/doc/minato-ioe/THIRD_PARTY_NOTICES.md", "644"],
+    ["../../assets/fonts/NOTO-OFL-1.1.txt", "usr/share/doc/minato-ioe/NOTO-OFL-1.1.txt", "644"],
 ]
