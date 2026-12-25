@@ -232,7 +232,11 @@ pub fn discover_linux_browsers_in_dirs(search_dirs: &[PathBuf]) -> Vec<BrowserCa
             BrowserKind::Brave,
             "Brave Browser",
         ),
-        (&["vivaldi-stable", "vivaldi"], BrowserKind::Vivaldi, "Vivaldi"),
+        (
+            &["vivaldi-stable", "vivaldi"],
+            BrowserKind::Vivaldi,
+            "Vivaldi",
+        ),
         (&["opera-stable", "opera"], BrowserKind::Opera, "Opera"),
         (
             &["firefox", "firefox-esr", "firefox-bin"],
@@ -296,8 +300,7 @@ pub fn validate_custom_browser_executable(path: &Path) -> Option<BrowserCandidat
         (BrowserKind::Floorp, "Floorp (Custom)")
     } else if file_name.contains("waterfox") {
         (BrowserKind::Waterfox, "Waterfox (Custom)")
-    } else if file_name == "zen" || file_name.starts_with("zen-") || file_name.contains("zen.exe")
-    {
+    } else if file_name == "zen" || file_name.starts_with("zen-") || file_name.contains("zen.exe") {
         (BrowserKind::Zen, "Zen Browser (Custom)")
     } else if file_name.contains("chrome") {
         (BrowserKind::Chrome, "Google Chrome (Custom)")

@@ -161,24 +161,24 @@ impl ChromiumCdpBrowserAdapter {
         let session_id = Uuid::new_v4();
         let cancel = CancellationToken::new();
 
-        let (endpoint, child_opt) =
-            if let Some(existing) = bidi::probe_existing_bidi_endpoint(&ff_profile).await {
-                self.logs.push(
-                    LogLevel::Info,
-                    "Browser",
-                    None,
-                    &format!(
-                        "Re-attaching to active Minato IOE Firefox BiDi loopback port {}",
-                        existing.port
-                    ),
-                );
-                (existing, None)
-            } else {
-                let _ = state_tx.send(CaptureState::LaunchingBrowser).await;
-                let (ep, child) =
-                    bidi::launch_firefox_bidi(&candidate, &ff_profile, &cancel).await?;
-                (ep, Some(child))
-            };
+        let (endpoint, child_opt) = if let Some(existing) =
+            bidi::probe_existing_bidi_endpoint(&ff_profile).await
+        {
+            self.logs.push(
+                LogLevel::Info,
+                "Browser",
+                None,
+                &format!(
+                    "Re-attaching to active Minato IOE Firefox BiDi loopback port {}",
+                    existing.port
+                ),
+            );
+            (existing, None)
+        } else {
+            let _ = state_tx.send(CaptureState::LaunchingBrowser).await;
+            let (ep, child) = bidi::launch_firefox_bidi(&candidate, &ff_profile, &cancel).await?;
+            (ep, Some(child))
+        };
 
         let bidi_port = endpoint.port;
         let child_arc = Arc::new(Mutex::new(child_opt));

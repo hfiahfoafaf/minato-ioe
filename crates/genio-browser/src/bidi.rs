@@ -421,8 +421,13 @@ where
         .await;
     }
 
-    let get_tree_cmd_id =
-        send_bidi_cmd(&mut ws, &mut next_cmd_id, "browsingContext.getTree", json!({})).await;
+    let get_tree_cmd_id = send_bidi_cmd(
+        &mut ws,
+        &mut next_cmd_id,
+        "browsingContext.getTree",
+        json!({}),
+    )
+    .await;
 
     let _ = state_tx.send(CaptureState::Listening).await;
     logs.push(
@@ -571,13 +576,9 @@ where
                             get_params["collector"] = Value::String(cid.clone());
                             get_params["disown"] = Value::Bool(true);
                         }
-                        let cmd_id = send_bidi_cmd(
-                            &mut ws,
-                            &mut next_cmd_id,
-                            "network.getData",
-                            get_params,
-                        )
-                        .await;
+                        let cmd_id =
+                            send_bidi_cmd(&mut ws, &mut next_cmd_id, "network.getData", get_params)
+                                .await;
                         pending_bodies.insert(cmd_id, clean_url);
                     }
                 }
@@ -735,8 +736,7 @@ mod tests {
             .expect("valid stderr line");
         assert_eq!(ep2.port, 36395);
         assert_eq!(ep2.ws_url, "ws://127.0.0.1:36395/session");
-        let non_loopback =
-            parse_bidi_stderr_line("WebDriver BiDi listening on ws://10.0.0.5:9222");
+        let non_loopback = parse_bidi_stderr_line("WebDriver BiDi listening on ws://10.0.0.5:9222");
         assert!(non_loopback.is_none());
     }
 
