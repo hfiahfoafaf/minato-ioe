@@ -33,24 +33,24 @@ pub fn styled_button<'a>(
                 .corner_radius(CornerRadius::same(RADIUS_CONTROL))
                 .min_size(egui::vec2(0.0, 32.0))
         }
-        ButtonVariant::Ghost => egui::Button::new(RichText::new(label).color(tokens.text_secondary))
-            .fill(Color32::TRANSPARENT)
-            .stroke(Stroke::NONE)
+        ButtonVariant::Ghost => {
+            egui::Button::new(RichText::new(label).color(tokens.text_secondary))
+                .fill(Color32::TRANSPARENT)
+                .stroke(Stroke::NONE)
+                .corner_radius(CornerRadius::same(RADIUS_CONTROL))
+                .min_size(egui::vec2(0.0, 30.0))
+        }
+        ButtonVariant::Danger => {
+            egui::Button::new(RichText::new(label).strong().color(if tokens.is_dark {
+                tokens.bg_canvas
+            } else {
+                Color32::WHITE
+            }))
+            .fill(tokens.status_danger)
+            .stroke(Stroke::new(1.0, tokens.status_danger))
             .corner_radius(CornerRadius::same(RADIUS_CONTROL))
-            .min_size(egui::vec2(0.0, 30.0)),
-        ButtonVariant::Danger => egui::Button::new(
-            RichText::new(label)
-                .strong()
-                .color(if tokens.is_dark {
-                    tokens.bg_canvas
-                } else {
-                    Color32::WHITE
-                }),
-        )
-        .fill(tokens.status_danger)
-        .stroke(Stroke::new(1.0, tokens.status_danger))
-        .corner_radius(CornerRadius::same(RADIUS_CONTROL))
-        .min_size(egui::vec2(0.0, 32.0)),
+            .min_size(egui::vec2(0.0, 32.0))
+        }
     }
 }
 

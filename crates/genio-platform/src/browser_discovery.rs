@@ -172,9 +172,7 @@ pub fn validate_custom_browser_executable(path: &Path) -> Option<BrowserCandidat
         .and_then(|n| n.to_str())
         .unwrap_or("")
         .to_ascii_lowercase();
-    if file_name.contains("firefox")
-        || file_name.contains("librewolf")
-        || file_name.contains("zen")
+    if file_name.contains("firefox") || file_name.contains("librewolf") || file_name.contains("zen")
     {
         return None;
     }
@@ -247,10 +245,7 @@ mod tests {
         assert!(found.iter().any(|b| b.kind == BrowserKind::Chromium));
         assert!(found.iter().any(|b| b.kind == BrowserKind::Brave));
         assert!(!found.iter().any(|b| {
-            b.executable_path
-                .file_name()
-                .and_then(|s| s.to_str())
-                == Some("firefox")
+            b.executable_path.file_name().and_then(|s| s.to_str()) == Some("firefox")
         }));
 
         #[cfg(unix)]

@@ -230,7 +230,11 @@ impl GenioEguiApp {
                         let _ = show_modal_frame(
                             ctx,
                             "genio_shutting_down_modal",
-                            tr(lang, "Đang đóng Minato IOE...", "Shutting down Minato IOE..."),
+                            tr(
+                                lang,
+                                "Đang đóng Minato IOE...",
+                                "Shutting down Minato IOE...",
+                            ),
                             340.0,
                             false,
                             tokens,
@@ -455,7 +459,11 @@ impl eframe::App for GenioEguiApp {
                         if icon_button(
                             ui,
                             if self.mini_mode { "◰" } else { "◫" },
-                            tr(lang, "Bật/tắt chế độ gọn (Mini mode)", "Toggle compact mode"),
+                            tr(
+                                lang,
+                                "Bật/tắt chế độ gọn (Mini mode)",
+                                "Toggle compact mode",
+                            ),
                             self.mini_mode,
                             &tokens,
                         )

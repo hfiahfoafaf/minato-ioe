@@ -3,9 +3,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use genio_application::{
-    AppController, AppPaths, BootstrapOptions, acquire_single_instance_lock,
-};
+use genio_application::{AppController, AppPaths, BootstrapOptions, acquire_single_instance_lock};
 use genio_domain::CaptureSource;
 use genio_secrets::InMemorySecretStore;
 use genio_telemetry::{init_logging, redact_text};

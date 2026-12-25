@@ -150,7 +150,11 @@ pub fn render_history(
                         "Permanently clear all analysis history?"
                     ),
                     snap.history.len(),
-                    tr(lang, "bản ghi trên trang hiện tại", "records on current page")
+                    tr(
+                        lang,
+                        "bản ghi trên trang hiện tại",
+                        "records on current page"
+                    )
                 ))
                 .color(tokens.status_warning),
             );
@@ -285,7 +289,11 @@ pub fn render_history(
             if ui
                 .add_enabled(
                     has_next,
-                    styled_button(tr(lang, "Trang sau", "Next"), ButtonVariant::Secondary, tokens),
+                    styled_button(
+                        tr(lang, "Trang sau", "Next"),
+                        ButtonVariant::Secondary,
+                        tokens,
+                    ),
                 )
                 .clicked()
             {

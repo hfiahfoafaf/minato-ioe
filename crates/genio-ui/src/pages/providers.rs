@@ -71,7 +71,11 @@ pub fn render_providers(
             local.editor_error = None;
         }
         if ui
-            .add(styled_button("+ Custom REST", ButtonVariant::Secondary, tokens))
+            .add(styled_button(
+                "+ Custom REST",
+                ButtonVariant::Secondary,
+                tokens,
+            ))
             .clicked()
         {
             local.editing_profile = Some(ProviderProfile {

@@ -115,7 +115,11 @@ pub fn render_diagnostics(
                 ui.ctx().copy_text(bundle);
                 local.push_toast(
                     ToastLevel::Success,
-                    tr(lang, "Đã copy gói chẩn đoán (đã redact).", "Copied redacted diagnostics."),
+                    tr(
+                        lang,
+                        "Đã copy gói chẩn đoán (đã redact).",
+                        "Copied redacted diagnostics.",
+                    ),
                 );
             }
             if ui

@@ -26,8 +26,7 @@ pub use genio_platform::{
 };
 
 const POPUP_SCRIPT: &str = include_str!("popup.js");
-const POPUP_DESTROY_EXPR: &str =
-    "if (window.__genioPopup && typeof window.__genioPopup.destroy === 'function') { window.__genioPopup.destroy(); }";
+const POPUP_DESTROY_EXPR: &str = "if (window.__genioPopup && typeof window.__genioPopup.destroy === 'function') { window.__genioPopup.destroy(); }";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct BrowserPopupPair {
@@ -598,9 +597,7 @@ async fn run_cdp_loop(
         if cancel.is_cancelled() {
             return Ok(());
         }
-        if let Some(found) =
-            resolve_browser_ws(&client, port, port_file.ws_path.as_deref()).await
-        {
+        if let Some(found) = resolve_browser_ws(&client, port, port_file.ws_path.as_deref()).await {
             ws_info = Some(found);
             break;
         }
@@ -1192,10 +1189,7 @@ mod tests {
         let parsed = parse_devtools_active_port_content("42195\n/devtools/browser/abc-123\n")
             .expect("valid DevToolsActivePort");
         assert_eq!(parsed.port, 42195);
-        assert_eq!(
-            parsed.ws_path.as_deref(),
-            Some("/devtools/browser/abc-123")
-        );
+        assert_eq!(parsed.ws_path.as_deref(), Some("/devtools/browser/abc-123"));
         assert!(parse_devtools_active_port_content("0\n/devtools/browser/x").is_none());
         assert!(parse_devtools_active_port_content("").is_none());
 

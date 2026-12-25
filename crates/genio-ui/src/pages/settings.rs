@@ -35,12 +35,18 @@ pub fn render_settings(
     ui.horizontal_wrapped(|ui| {
         for (tab, label) in [
             (SettingsTab::Appearance, tr(lang, "Giao diện", "Appearance")),
-            (SettingsTab::Capture, tr(lang, "Thu thập & AI", "Capture & AI")),
+            (
+                SettingsTab::Capture,
+                tr(lang, "Thu thập & AI", "Capture & AI"),
+            ),
             (
                 SettingsTab::Performance,
                 tr(lang, "Hiệu năng", "Performance"),
             ),
-            (SettingsTab::Storage, tr(lang, "Lưu trữ & Di chuyển", "Storage & Migration")),
+            (
+                SettingsTab::Storage,
+                tr(lang, "Lưu trữ & Di chuyển", "Storage & Migration"),
+            ),
             (SettingsTab::Startup, tr(lang, "Khởi động", "Startup")),
             (SettingsTab::About, tr(lang, "Thông tin", "About")),
         ] {

@@ -177,7 +177,11 @@ pub fn render_results(
                 tokens.accent_primary,
             );
             if res.needs_review {
-                status_badge(ui, tr(lang, "Cần xem lại", "Needs review"), tokens.status_warning);
+                status_badge(
+                    ui,
+                    tr(lang, "Cần xem lại", "Needs review"),
+                    tokens.status_warning,
+                );
             } else {
                 status_badge(ui, tr(lang, "Hợp lệ", "Validated"), tokens.status_success);
             }
@@ -211,11 +215,7 @@ pub fn render_results(
                 ResultTab::PerQuestion,
                 tr(lang, "Từng câu", "Per Question"),
             );
-            ui.selectable_value(
-                &mut local.result_tab,
-                ResultTab::Diagnostics,
-                "Diagnostics",
-            );
+            ui.selectable_value(&mut local.result_tab, ResultTab::Diagnostics, "Diagnostics");
             ui.separator();
 
             if ui
@@ -251,11 +251,18 @@ pub fn render_results(
                     .collect::<Vec<_>>()
                     .join("\n");
                 ui.ctx().copy_text(text);
-                local.set_toast(tr(lang, "Đã copy toàn bộ đáp án.", "Copied all answers."), false);
+                local.set_toast(
+                    tr(lang, "Đã copy toàn bộ đáp án.", "Copied all answers."),
+                    false,
+                );
             }
 
             if ui
-                .add(styled_button("Export CSV", ButtonVariant::Secondary, tokens))
+                .add(styled_button(
+                    "Export CSV",
+                    ButtonVariant::Secondary,
+                    tokens,
+                ))
                 .clicked()
                 && let Some(path) = rfd::FileDialog::new()
                     .set_file_name("minato-ioe-results.csv")
@@ -268,7 +275,11 @@ pub fn render_results(
             }
 
             if ui
-                .add(styled_button("Export JSON", ButtonVariant::Secondary, tokens))
+                .add(styled_button(
+                    "Export JSON",
+                    ButtonVariant::Secondary,
+                    tokens,
+                ))
                 .clicked()
                 && let Some(path) = rfd::FileDialog::new()
                     .set_file_name("minato-ioe-results.json")
@@ -432,7 +443,12 @@ fn render_quick_board(
         .map(|ex| {
             ex.questions
                 .iter()
-                .map(|q| (q.id.as_str(), (q.prompt.as_clean_text(), q.ioe_type_label())))
+                .map(|q| {
+                    (
+                        q.id.as_str(),
+                        (q.prompt.as_clean_text(), q.ioe_type_label()),
+                    )
+                })
                 .collect()
         })
         .unwrap_or_default();
@@ -516,8 +532,8 @@ fn render_quick_board(
                         }
                         _ => tokens.status_warning,
                     };
-                    let frame_resp =
-                        raised_card_frame(tokens, badge_col.linear_multiply(0.5)).show(ui, |ui| {
+                    let frame_resp = raised_card_frame(tokens, badge_col.linear_multiply(0.5))
+                        .show(ui, |ui| {
                             let meta = question_meta.get(item.question_id.as_str());
                             let kind_lbl =
                                 meta.map(|(_, k)| *k).unwrap_or(if !item.pairs.is_empty() {
@@ -573,8 +589,7 @@ fn render_quick_board(
                                             let qid = item.question_id.clone();
                                             let next = !item.reviewed;
                                             rt.spawn(async move {
-                                                let _ =
-                                                    c.mark_item_reviewed(jid, &qid, next).await;
+                                                let _ = c.mark_item_reviewed(jid, &qid, next).await;
                                             });
                                         }
                                     },

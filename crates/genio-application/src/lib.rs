@@ -160,9 +160,8 @@ impl AppController {
             );
         }
 
-        let secrets: Arc<dyn SecretStore> = options
-            .secrets
-            .unwrap_or_else(create_platform_secret_store);
+        let secrets: Arc<dyn SecretStore> =
+            options.secrets.unwrap_or_else(create_platform_secret_store);
         let secrets_backend_label = secrets.backend_label().to_string();
 
         let (secret_present, secrets_unavailable_reason) =
@@ -467,23 +466,23 @@ impl AppController {
         &self,
         raw: &str,
     ) -> Result<PortableConfigPreview, GenioError> {
-        let (mut cfg, stripped_count) =
-            if let Ok(portable) = serde_json::from_str::<PortableConfigExport>(raw) {
-                (portable.config, portable.stripped_secrets_count)
-            } else if let Ok(mut toml_cfg) = toml::from_str::<AppConfig>(raw) {
-                let export = toml_cfg.to_portable_export();
-                toml_cfg = export.config;
-                (toml_cfg, export.stripped_secrets_count)
-            } else {
-                return Err(GenioError::Config {
-                    code: "PORTABLE_IMPORT_INVALID".to_string(),
-                    user_message:
-                        "File cấu hình không đúng định dạng Portable JSON hoặc config.toml."
-                            .to_string(),
-                    technical_detail: "failed parsing PortableConfigExport JSON and AppConfig TOML"
-                        .to_string(),
-                });
-            };
+        let (mut cfg, stripped_count) = if let Ok(portable) =
+            serde_json::from_str::<PortableConfigExport>(raw)
+        {
+            (portable.config, portable.stripped_secrets_count)
+        } else if let Ok(mut toml_cfg) = toml::from_str::<AppConfig>(raw) {
+            let export = toml_cfg.to_portable_export();
+            toml_cfg = export.config;
+            (toml_cfg, export.stripped_secrets_count)
+        } else {
+            return Err(GenioError::Config {
+                code: "PORTABLE_IMPORT_INVALID".to_string(),
+                user_message: "File cấu hình không đúng định dạng Portable JSON hoặc config.toml."
+                    .to_string(),
+                technical_detail: "failed parsing PortableConfigExport JSON and AppConfig TOML"
+                    .to_string(),
+            });
+        };
 
         if cfg.app.start_with_windows == Some(true) {
             cfg.app.start_on_login = true;
@@ -685,9 +684,7 @@ impl AppController {
         copy.last_test_at = None;
         copy.last_test_message = None;
 
-        let new_secret = if reuse_secret
-            && let Some(sref) = orig.secret_ref.clone()
-        {
+        let new_secret = if reuse_secret && let Some(sref) = orig.secret_ref.clone() {
             let store = self.secrets.clone();
             tokio::task::spawn_blocking(move || store.get(&sref))
                 .await
