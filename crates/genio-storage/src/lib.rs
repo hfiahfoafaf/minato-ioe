@@ -458,6 +458,7 @@ fn open_and_migrate(db_path: &Path) -> Result<Connection, GenioError> {
         .map_err(|e| map_sql_err("DB_BUSY_TIMEOUT", "Lỗi cấu hình SQLite busy_timeout.", e))?;
 
     if let Err(e) = conn.execute_batch("PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL;") {
+        drop(conn);
         backup_corrupt_file(db_path);
         return Err(map_sql_err(
             "DB_PRAGMA_FAILED",
