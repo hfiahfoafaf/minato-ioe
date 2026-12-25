@@ -28,7 +28,7 @@ eframe = { version = "0.38", default-features = false, features = ["accesskit", 
 egui = "0.38"
 futures-util = "0.3"
 hex = "0.4"
-keyring = { version = "3.6", default-features = false }
+keyring = { version = "4.2", default-features = false }
 libc = "0.2"
 rand = "0.9"
 reqwest = { version = "0.13", features = ["json", "rustls", "stream"] }
