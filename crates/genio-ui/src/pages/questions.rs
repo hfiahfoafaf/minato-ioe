@@ -204,7 +204,7 @@ pub fn render_questions(
     }
 
     // Keyboard Up/Down navigation when text input doesn't have focus
-    if !ui.ctx().wants_keyboard_input()
+    if !ui.ctx().egui_wants_keyboard_input()
         && let Some(pos) = filtered_indices
             .iter()
             .position(|&i| i == local.selected_question_idx)

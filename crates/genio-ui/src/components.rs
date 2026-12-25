@@ -274,7 +274,7 @@ pub fn show_modal_frame(
     add_contents: impl FnOnce(&mut egui::Ui),
 ) -> bool {
     let screen = ctx.content_rect();
-    egui::Area::new(egui::Id::new(format!("{id_str}_scrim")))
+    egui::Area::new(egui::Id::unique(format!("{id_str}_scrim")))
         .order(egui::Order::Foreground)
         .fixed_pos(screen.min)
         .interactable(true)
@@ -283,7 +283,7 @@ pub fn show_modal_frame(
             ui.painter().rect_filled(rect, 0.0, tokens.modal_scrim);
         });
 
-    egui::Area::new(egui::Id::new(id_str))
+    egui::Area::new(egui::Id::unique(id_str))
         .order(egui::Order::Foreground)
         .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
         .show(ctx, |ui| {
@@ -321,7 +321,7 @@ pub fn render_toast_stack(
 
     let mut dismiss_idx: Option<usize> = None;
     let visible_count = toasts.len().min(3);
-    egui::Area::new(egui::Id::new("genio_toast_stack"))
+    egui::Area::new(egui::Id::unique("genio_toast_stack"))
         .order(egui::Order::Foreground)
         .anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-16.0, -16.0))
         .show(ctx, |ui| {

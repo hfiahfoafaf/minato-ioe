@@ -6,7 +6,6 @@ license.workspace = true
 
 [dependencies]
 async-trait = { workspace = true }
-futures-util = { workspace = true }
 genio-domain = { path = "../genio-domain" }
 genio-secrets = { path = "../genio-secrets" }
 genio-telemetry = { path = "../genio-telemetry" }
