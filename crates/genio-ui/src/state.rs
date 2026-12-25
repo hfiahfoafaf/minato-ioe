@@ -41,6 +41,7 @@ pub enum SettingsTab {
 pub enum ToastLevel {
     Success,
     Info,
+    #[allow(dead_code)]
     Warning,
     Error,
 }

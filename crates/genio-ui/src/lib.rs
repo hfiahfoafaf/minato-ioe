@@ -2,7 +2,7 @@ mod components;
 mod pages;
 mod provider_editor;
 mod state;
-mod theme;
+pub mod theme;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
