@@ -21,6 +21,10 @@ impl Drop for SingleInstanceGuard {
                 windows_sys::Win32::Foundation::CloseHandle(self.handle);
             }
         }
+        #[cfg(not(windows))]
+        {
+            let _ = self._lock_file.unlock();
+        }
     }
 }
 
