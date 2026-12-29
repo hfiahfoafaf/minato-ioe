@@ -6,7 +6,8 @@ use genio_domain::{AnalysisMode, Language, ThemeMode};
 use tokio::runtime::Handle;
 
 use crate::components::{
-    ButtonVariant, card_frame, raised_card_frame, status_badge, styled_button,
+    ButtonVariant, accent_bar_card, card_frame, page_header, raised_card_frame, segmented_tab,
+    status_badge, styled_button, toggle_switch,
 };
 use crate::state::{SettingsTab, ToastLevel, UiLocalState, tr};
 use crate::theme::{SPACE_MD, SPACE_SM, ThemeTokens};
@@ -25,38 +26,44 @@ pub fn render_settings(
         .take()
         .unwrap_or_else(|| snap.config.clone());
 
-    ui.label(
-        RichText::new(tr(lang, "Cài đặt", "Settings"))
-            .size(21.0)
-            .strong(),
+    page_header(
+        ui,
+        tokens,
+        tr(lang, "Cài đặt", "Settings"),
+        tr(
+            lang,
+            "Tùy chỉnh giao diện, trình duyệt, chế độ giải AI, hiệu năng và sao lưu di động.",
+            "Customize appearance, browser capture, AI defaults, performance, and portable migration.",
+        ),
     );
-    ui.add_space(SPACE_SM);
+    ui.add_space(SPACE_MD);
 
-    ui.horizontal_wrapped(|ui| {
-        for (tab, label) in [
-            (SettingsTab::Appearance, tr(lang, "Giao diện", "Appearance")),
-            (
-                SettingsTab::Capture,
-                tr(lang, "Thu thập & AI", "Capture & AI"),
-            ),
-            (
-                SettingsTab::Performance,
-                tr(lang, "Hiệu năng", "Performance"),
-            ),
-            (
-                SettingsTab::Storage,
-                tr(lang, "Lưu trữ & Di chuyển", "Storage & Migration"),
-            ),
-            (SettingsTab::Startup, tr(lang, "Khởi động", "Startup")),
-            (SettingsTab::About, tr(lang, "Thông tin", "About")),
-        ] {
-            ui.selectable_value(&mut local.settings_tab, tab, label);
-        }
-    });
+    // Segmented Category Bar
+    raised_card_frame(tokens, tokens.border_subtle)
+        .inner_margin(egui::Margin::symmetric(10, 8))
+        .show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                for (tab, label) in [
+                    (SettingsTab::Appearance, tr(lang, "◈ Giao diện", "◈ Appearance")),
+                    (SettingsTab::Capture, tr(lang, "◎ Thu thập & AI", "◎ Capture & AI")),
+                    (SettingsTab::Performance, tr(lang, "◆ Hiệu năng", "◆ Performance")),
+                    (
+                        SettingsTab::Storage,
+                        tr(lang, "▤ Lưu trữ & Di chuyển", "▤ Storage & Migration"),
+                    ),
+                    (SettingsTab::Startup, tr(lang, "◷ Khởi động", "◷ Startup")),
+                    (SettingsTab::About, tr(lang, "◉ Thông tin", "◉ About")),
+                ] {
+                    if segmented_tab(ui, tokens, local.settings_tab == tab, label).clicked() {
+                        local.settings_tab = tab;
+                    }
+                }
+            });
+        });
     ui.add_space(SPACE_SM);
 
     let mut reset_draft = false;
-    let body_h = (ui.available_height() - 80.0).clamp(240.0, 460.0);
+    let body_h = (ui.available_height() - 86.0).clamp(240.0, 480.0);
 
     card_frame(tokens).show(ui, |ui| {
         ScrollArea::vertical()
@@ -65,31 +72,68 @@ pub fn render_settings(
             .show(ui, |ui| match local.settings_tab {
                 SettingsTab::Appearance => {
                     ui.label(
-                        RichText::new(tr(lang, "Giao diện & Ngôn ngữ", "Appearance & Language"))
-                            .size(15.0)
+                        RichText::new(tr(lang, "Chủ đề & Ngôn ngữ", "Theme & Language"))
+                            .size(16.0)
                             .strong(),
                     );
                     ui.add_space(SPACE_SM);
-                    ui.horizontal(|ui| {
-                        ui.label(tr(lang, "Chủ đề:", "Theme:"));
+
+                    ui.horizontal_wrapped(|ui| {
                         for (m, name) in [
-                            (ThemeMode::Dark, "Graphite Night (Dark)"),
-                            (ThemeMode::Light, "Cloud Paper (Light)"),
-                            (ThemeMode::System, "System"),
+                            (ThemeMode::Dark, "☾ Obsidian Mint (Dark)"),
+                            (ThemeMode::Light, "☀ Porcelain Mint (Light)"),
+                            (ThemeMode::System, "▣ Theo hệ thống (System)"),
                         ] {
-                            ui.selectable_value(&mut draft.app.theme, m, name);
+                            if segmented_tab(ui, tokens, draft.app.theme == m, name).clicked() {
+                                draft.app.theme = m;
+                            }
                         }
                     });
-                    ui.horizontal(|ui| {
+                    ui.add_space(SPACE_SM);
+
+                    ui.horizontal_wrapped(|ui| {
                         ui.label(tr(lang, "Ngôn ngữ:", "Language:"));
-                        ui.selectable_value(&mut draft.app.language, Language::Vi, "Tiếng Việt");
-                        ui.selectable_value(&mut draft.app.language, Language::En, "English");
+                        if segmented_tab(ui, tokens, draft.app.language == Language::Vi, "Tiếng Việt")
+                            .clicked()
+                        {
+                            draft.app.language = Language::Vi;
+                        }
+                        if segmented_tab(ui, tokens, draft.app.language == Language::En, "English")
+                            .clicked()
+                        {
+                            draft.app.language = Language::En;
+                        }
+                    });
+                    ui.add_space(SPACE_SM);
+
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(tr(lang, "Tỷ lệ giao diện:", "UI Scale:"));
+                        for (val, lbl) in [
+                            (0.95_f32, "95%"),
+                            (1.0_f32, "100%"),
+                            (1.1_f32, "110%"),
+                            (1.25_f32, "125%"),
+                        ] {
+                            if segmented_tab(
+                                ui,
+                                tokens,
+                                (draft.app.ui_scale - val).abs() < 0.02,
+                                lbl,
+                            )
+                            .clicked()
+                            {
+                                draft.app.ui_scale = val;
+                            }
+                        }
                     });
                     ui.add(
                         egui::Slider::new(&mut draft.app.ui_scale, 0.9..=1.5)
-                            .text(tr(lang, "Tỷ lệ giao diện (UI Scale)", "UI Scale")),
+                            .text(tr(lang, "Tinh chỉnh tỷ lệ", "Fine-tune scale")),
                     );
-                    ui.checkbox(
+                    ui.add_space(SPACE_SM);
+                    toggle_switch(
+                        ui,
+                        tokens,
                         &mut draft.app.reduce_motion,
                         tr(lang, "Giảm hiệu ứng chuyển động", "Reduce motion"),
                     );
@@ -98,24 +142,26 @@ pub fn render_settings(
                     ui.label(
                         RichText::new(tr(
                             lang,
-                            "Trình duyệt CDP & Mặc định AI",
+                            "Trình duyệt & Mặc định giải AI",
                             "Browser Capture & AI Defaults",
                         ))
-                        .size(15.0)
+                        .size(16.0)
                         .strong(),
                     );
                     ui.add_space(SPACE_SM);
                     ui.horizontal_wrapped(|ui| {
-                        ui.label(tr(lang, "Trình duyệt:", "Browser:"));
+                        ui.label(tr(lang, "Trình duyệt ưu tiên:", "Preferred browser:"));
                         for b in [
                             "auto", "firefox", "chrome", "chromium", "edge", "brave", "vivaldi",
                             "opera",
                         ] {
-                            if ui.selectable_label(draft.capture.browser == b, b).clicked() {
+                            if segmented_tab(ui, tokens, draft.capture.browser == b, b).clicked() {
                                 draft.capture.browser = b.to_string();
                             }
                         }
                     });
+                    ui.add_space(SPACE_SM);
+
                     let mut custom_path = draft
                         .capture
                         .custom_browser_path
@@ -126,8 +172,8 @@ pub fn render_settings(
                         if ui
                             .add(
                                 egui::TextEdit::singleline(&mut custom_path)
-                                    .hint_text("/usr/bin/chromium")
-                                    .desired_width(260.0),
+                                    .hint_text("/usr/bin/firefox hoặc /usr/bin/chromium")
+                                    .desired_width(280.0),
                             )
                             .changed()
                         {
@@ -136,7 +182,11 @@ pub fn render_settings(
                                 if trimmed.is_empty() { None } else { Some(trimmed) };
                         }
                     });
-                    ui.checkbox(
+                    ui.add_space(SPACE_SM);
+
+                    toggle_switch(
+                        ui,
+                        tokens,
                         &mut draft.capture.auto_close_browser_on_exit,
                         tr(
                             lang,
@@ -144,7 +194,9 @@ pub fn render_settings(
                             "Close Minato IOE-owned browser on app exit",
                         ),
                     );
-                    ui.checkbox(
+                    toggle_switch(
+                        ui,
+                        tokens,
                         &mut draft.capture.auto_listen_on_startup,
                         tr(
                             lang,
@@ -152,7 +204,9 @@ pub fn render_settings(
                             "Auto-open & listen with Browser on startup",
                         ),
                     );
-                    ui.checkbox(
+                    toggle_switch(
+                        ui,
+                        tokens,
                         &mut draft.capture.auto_analyze_on_capture,
                         tr(
                             lang,
@@ -160,7 +214,9 @@ pub fn render_settings(
                             "Auto-analyze with default AI provider on capture",
                         ),
                     );
-                    ui.checkbox(
+                    toggle_switch(
+                        ui,
+                        tokens,
                         &mut draft.capture.auto_show_results_on_capture,
                         tr(
                             lang,
@@ -168,19 +224,23 @@ pub fn render_settings(
                             "Auto-switch to Answers when exam is captured",
                         ),
                     );
-                    ui.checkbox(
+                    toggle_switch(
+                        ui,
+                        tokens,
                         &mut draft.capture.browser_popup_enabled,
                         tr(
                             lang,
-                            "Hiện popup đáp án gọn trong trình duyệt",
+                            "Hiện popup đáp án nổi trong trình duyệt",
                             "Show floating answer popup inside browser",
                         ),
                     );
+                    ui.add_space(SPACE_SM);
+
                     let mut domains_csv = draft.capture.allowed_domains.join(", ");
                     ui.horizontal(|ui| {
                         ui.label(tr(lang, "Tên miền cho phép:", "Allowed capture domains:"));
                         if ui
-                            .add(egui::TextEdit::singleline(&mut domains_csv).desired_width(300.0))
+                            .add(egui::TextEdit::singleline(&mut domains_csv).desired_width(320.0))
                             .changed()
                         {
                             draft.capture.allowed_domains = domains_csv
@@ -190,6 +250,8 @@ pub fn render_settings(
                                 .collect();
                         }
                     });
+                    ui.add_space(SPACE_SM);
+
                     ui.horizontal_wrapped(|ui| {
                         ui.label(tr(lang, "Chế độ giải mặc định:", "Default Analysis Mode:"));
                         for m in [
@@ -201,15 +263,22 @@ pub fn render_settings(
                                 Language::Vi => m.label_vi(),
                                 Language::En => m.label_en(),
                             };
-                            ui.selectable_value(&mut draft.analysis.default_mode, m, lbl);
+                            if segmented_tab(ui, tokens, draft.analysis.default_mode == m, lbl)
+                                .clicked()
+                            {
+                                draft.analysis.default_mode = m;
+                            }
                         }
                     });
-                    ui.checkbox(
+                    ui.add_space(SPACE_SM);
+                    toggle_switch(
+                        ui,
+                        tokens,
                         &mut draft.analysis.repair_malformed_output,
                         tr(
                             lang,
-                            "Thử gọi sửa JSON 1 lần khi AI trả về sai định dạng",
-                            "Attempt 1 repair call on malformed AI JSON",
+                            "Tự động gọi sửa JSON 1 lần khi AI trả về sai định dạng",
+                            "Attempt 1 automatic repair call on malformed AI JSON",
                         ),
                     );
                 }
@@ -220,16 +289,18 @@ pub fn render_settings(
                             "Hiệu năng & Chế độ tiết kiệm tài nguyên",
                             "Performance & Low Resource Mode",
                         ))
-                        .size(15.0)
+                        .size(16.0)
                         .strong(),
                     );
                     ui.add_space(SPACE_SM);
-                    ui.checkbox(
+                    toggle_switch(
+                        ui,
+                        tokens,
                         &mut draft.app.low_resource_mode,
                         tr(
                             lang,
-                            "Chế độ tiết kiệm tài nguyên (tắt hiệu ứng, giới hạn 1 job song song, phân trang gọn)",
-                            "Low Resource Mode (disable motion, limit concurrency to 1, smaller pages & log view)",
+                            "Chế độ tiết kiệm tài nguyên (tắt hiệu ứng, giới hạn 1 job song song)",
+                            "Low Resource Mode (disable motion, limit concurrency to 1)",
                         ),
                     );
                     if draft.app.low_resource_mode {
@@ -250,17 +321,26 @@ pub fn render_settings(
                             "Parallel AI batches",
                         )),
                     );
+                    ui.add_space(SPACE_SM);
                     ui.separator();
+                    ui.add_space(SPACE_SM);
                     ui.label(RichText::new(tr(lang, "Thông báo", "Notifications")).strong());
-                    ui.checkbox(
+                    ui.add_space(4.0);
+                    toggle_switch(
+                        ui,
+                        tokens,
                         &mut draft.notifications.on_completion,
                         tr(lang, "Thông báo khi hoàn tất", "Notify on completion"),
                     );
-                    ui.checkbox(
+                    toggle_switch(
+                        ui,
+                        tokens,
                         &mut draft.notifications.on_needs_review,
                         tr(lang, "Thông báo khi cần kiểm tra lại", "Notify on needs review"),
                     );
-                    ui.checkbox(
+                    toggle_switch(
+                        ui,
+                        tokens,
                         &mut draft.notifications.on_failure,
                         tr(lang, "Thông báo khi có lỗi", "Notify on failure"),
                     );
@@ -270,9 +350,9 @@ pub fn render_settings(
                         RichText::new(tr(
                             lang,
                             "Lưu trữ & Di chuyển cấu hình (Windows → Linux)",
-                            "Storage & Portable Config Migration (Windows -> Linux)",
+                            "Storage & Portable Migration",
                         ))
-                        .size(15.0)
+                        .size(16.0)
                         .strong(),
                     );
                     ui.add_space(SPACE_SM);
@@ -283,7 +363,10 @@ pub fn render_settings(
                             "History retention limit",
                         )),
                     );
-                    ui.checkbox(
+                    ui.add_space(4.0);
+                    toggle_switch(
+                        ui,
+                        tokens,
                         &mut draft.storage.raw_payload_retention,
                         tr(
                             lang,
@@ -292,15 +375,18 @@ pub fn render_settings(
                         ),
                     );
 
+                    ui.add_space(SPACE_SM);
                     ui.separator();
+                    ui.add_space(SPACE_SM);
                     ui.label(
                         RichText::new(tr(
                             lang,
-                            "Xuất / Nhập cấu hình di động (không bao gồm API key)",
+                            "Xuất / Nhập cấu hình di động (đã tách API key)",
                             "Portable Config Export / Import (secrets stripped)",
                         ))
                         .strong(),
                     );
+                    ui.add_space(4.0);
                     ui.horizontal_wrapped(|ui| {
                         if ui
                             .add(styled_button(
@@ -353,9 +439,9 @@ pub fn render_settings(
 
                     if let Some(ref prev) = local.portable_import_preview.clone() {
                         ui.add_space(SPACE_SM);
-                        raised_card_frame(tokens, tokens.accent_primary).show(ui, |ui| {
+                        accent_bar_card(ui, tokens, tokens.accent_primary, |ui| {
                             ui.label(RichText::new(&prev.summary).color(tokens.text_primary));
-                            ui.add_space(4.0);
+                            ui.add_space(6.0);
                             ui.horizontal(|ui| {
                                 if ui
                                     .add(styled_button(
@@ -391,8 +477,11 @@ pub fn render_settings(
                         });
                     }
 
+                    ui.add_space(SPACE_SM);
                     ui.separator();
+                    ui.add_space(SPACE_SM);
                     ui.label(RichText::new(tr(lang, "Vùng nguy hiểm", "Danger Zone")).strong());
+                    ui.add_space(4.0);
                     ui.horizontal_wrapped(|ui| {
                         if ui
                             .add(styled_button(
@@ -418,52 +507,57 @@ pub fn render_settings(
                     });
 
                     if local.confirm_delete_all {
-                        ui.add_space(4.0);
-                        ui.label(
-                            RichText::new(tr(
-                                lang,
-                                "Xác nhận xóa toàn bộ lịch sử, config và secret trong Keyring?",
-                                "Confirm deleting all history, config, and stored secrets?",
-                            ))
-                            .color(tokens.status_danger),
-                        );
-                        ui.horizontal(|ui| {
-                            if ui
-                                .add(styled_button(
-                                    tr(lang, "Hủy", "Cancel"),
-                                    ButtonVariant::Secondary,
-                                    tokens,
+                        ui.add_space(6.0);
+                        accent_bar_card(ui, tokens, tokens.status_danger, |ui| {
+                            ui.label(
+                                RichText::new(tr(
+                                    lang,
+                                    "Xác nhận xóa toàn bộ lịch sử, config và secret trong Keyring?",
+                                    "Confirm deleting all history, config, and stored secrets?",
                                 ))
-                                .clicked()
-                            {
-                                local.confirm_delete_all = false;
-                            }
-                            if ui
-                                .add(styled_button(
-                                    tr(lang, "Xác nhận xóa tất cả", "Confirm Delete All"),
-                                    ButtonVariant::Danger,
-                                    tokens,
-                                ))
-                                .clicked()
-                            {
-                                let c = ctrl.clone();
-                                rt.spawn(async move {
-                                    let _ = c.delete_all_local_data().await;
-                                });
-                                local.confirm_delete_all = false;
-                                reset_draft = true;
-                            }
+                                .color(tokens.status_danger),
+                            );
+                            ui.add_space(4.0);
+                            ui.horizontal(|ui| {
+                                if ui
+                                    .add(styled_button(
+                                        tr(lang, "Hủy", "Cancel"),
+                                        ButtonVariant::Secondary,
+                                        tokens,
+                                    ))
+                                    .clicked()
+                                {
+                                    local.confirm_delete_all = false;
+                                }
+                                if ui
+                                    .add(styled_button(
+                                        tr(lang, "Xác nhận xóa tất cả", "Confirm Delete All"),
+                                        ButtonVariant::Danger,
+                                        tokens,
+                                    ))
+                                    .clicked()
+                                {
+                                    let c = ctrl.clone();
+                                    rt.spawn(async move {
+                                        let _ = c.delete_all_local_data().await;
+                                    });
+                                    local.confirm_delete_all = false;
+                                    reset_draft = true;
+                                }
+                            });
                         });
                     }
                 }
                 SettingsTab::Startup => {
                     ui.label(
                         RichText::new(tr(lang, "Khởi động hệ thống", "Startup & Autostart"))
-                            .size(15.0)
+                            .size(16.0)
                             .strong(),
                     );
                     ui.add_space(SPACE_SM);
-                    ui.checkbox(
+                    toggle_switch(
+                        ui,
+                        tokens,
                         &mut draft.app.start_on_login,
                         tr(
                             lang,
@@ -471,47 +565,54 @@ pub fn render_settings(
                             "Launch Minato IOE automatically on login (XDG Autostart)",
                         ),
                     );
+                    ui.add_space(6.0);
                     ui.label(
                         RichText::new(format!(
                             "Autostart entry: {}",
                             ctrl.paths.autostart_file.display()
                         ))
+                        .monospace()
                         .small()
-                        .color(tokens.text_secondary),
+                        .color(tokens.text_disabled),
                     );
                 }
                 SettingsTab::About => {
                     ui.label(
                         RichText::new(format!("Minato IOE v{}", env!("CARGO_PKG_VERSION")))
-                            .size(16.0)
+                            .size(18.0)
                             .strong(),
                     );
                     ui.label(
                         RichText::new(
-                            "Native Linux & Windows desktop application (Rust / eframe / egui_glow)",
+                            "Native Linux & Windows IOE AI Assistant (Rust / eframe / egui_glow · Obsidian Mint UI)",
                         )
                         .color(tokens.text_secondary),
                     );
                     ui.add_space(SPACE_SM);
                     ui.horizontal_wrapped(|ui| {
                         status_badge(ui, &snap.secrets_backend_label, tokens.accent_primary);
-                        status_badge(ui, &runtime_environment_summary(), tokens.text_secondary);
+                        status_badge(ui, &runtime_environment_summary(), tokens.accent_secondary);
                     });
                     ui.add_space(SPACE_MD);
-                    ui.label(RichText::new("XDG Paths").strong());
-                    ui.monospace(format!("Config:  {}", ctrl.paths.config_file.display()));
-                    ui.monospace(format!("Data:    {}", ctrl.paths.data_dir.display()));
-                    ui.monospace(format!("Logs:    {}", ctrl.paths.logs_dir.display()));
-                    ui.monospace(format!("Cache:   {}", ctrl.paths.cache_dir.display()));
-                    ui.monospace(format!(
-                        "Profile: {}",
-                        ctrl.paths.browser_profile_dir.display()
-                    ));
+                    raised_card_frame(tokens, tokens.border_subtle).show(ui, |ui| {
+                        ui.set_min_width(ui.available_width());
+                        ui.label(RichText::new("XDG Directories").small().strong());
+                        ui.add_space(4.0);
+                        ui.monospace(format!("Config:  {}", ctrl.paths.config_file.display()));
+                        ui.monospace(format!("Data:    {}", ctrl.paths.data_dir.display()));
+                        ui.monospace(format!("Logs:    {}", ctrl.paths.logs_dir.display()));
+                        ui.monospace(format!("Cache:   {}", ctrl.paths.cache_dir.display()));
+                        ui.monospace(format!(
+                            "Profile: {}",
+                            ctrl.paths.browser_profile_dir.display()
+                        ));
+                    });
                 }
             });
 
         ui.add_space(SPACE_SM);
         ui.separator();
+        ui.add_space(4.0);
         ui.horizontal(|ui| {
             if ui
                 .add(styled_button(
@@ -529,7 +630,7 @@ pub fn render_settings(
                     let _ = c.save_config(cfg).await;
                 });
                 local.settings_status = Some(
-                    tr(lang, "Đã lưu cấu hình.", "Settings saved.").to_string(),
+                    tr(lang, "✓ Đã lưu cấu hình.", "✓ Settings saved.").to_string(),
                 );
             }
             if ui
@@ -543,7 +644,7 @@ pub fn render_settings(
                 reset_draft = true;
             }
             if let Some(ref st) = local.settings_status {
-                ui.label(RichText::new(st).color(tokens.status_success));
+                ui.label(RichText::new(st).strong().color(tokens.status_success));
             }
         });
     });

@@ -9,10 +9,11 @@ use tokio::runtime::Handle;
 use uuid::Uuid;
 
 use crate::components::{
-    ButtonVariant, card_frame, empty_state, raised_card_frame, status_badge, styled_button,
+    ButtonVariant, accent_bar_card, card_frame, empty_state, page_header, raised_card_frame,
+    segmented_tab, status_badge, styled_button,
 };
 use crate::state::{NavPage, UiLocalState, tr};
-use crate::theme::{SPACE_SM, ThemeTokens};
+use crate::theme::{SPACE_MD, SPACE_SM, ThemeTokens};
 
 fn trigger_history_query(
     local: &UiLocalState,
@@ -53,94 +54,109 @@ pub fn render_history(
         50
     };
 
-    ui.horizontal_wrapped(|ui| {
-        ui.label(
-            RichText::new(tr(lang, "Lịch sử phân tích", "History"))
-                .size(21.0)
-                .strong(),
-        );
-        ui.add_space(SPACE_SM);
-        ui.add(
-            egui::TextEdit::singleline(&mut local.history_search)
-                .hint_text(tr(lang, "Tìm tiêu đề / ID...", "Search title / ID..."))
-                .desired_width(150.0),
-        );
+    page_header(
+        ui,
+        tokens,
+        tr(lang, "Lịch sử phân tích", "History"),
+        tr(
+            lang,
+            "Tra cứu, mở lại hoặc dọn dẹp các phiên giải đề lưu cục bộ trong SQLite.",
+            "Browse, reopen, or clean up locally stored SQLite analysis runs.",
+        ),
+    );
+    ui.add_space(SPACE_MD);
 
-        egui::ComboBox::from_id_salt("hist_state_cb")
-            .selected_text(match local.history_state_filter {
-                None => tr(lang, "Mọi trạng thái", "All states"),
-                Some(s) => s.as_str(),
-            })
-            .show_ui(ui, |ui| {
-                ui.selectable_value(
-                    &mut local.history_state_filter,
-                    None,
-                    tr(lang, "Mọi trạng thái", "All states"),
+    // Filter Toolbar Card
+    card_frame(tokens)
+        .inner_margin(egui::Margin::symmetric(14, 10))
+        .show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.add(
+                    egui::TextEdit::singleline(&mut local.history_search)
+                        .hint_text(tr(lang, "Tìm tiêu đề / ID...", "Search title / ID..."))
+                        .desired_width(180.0),
                 );
-                for st in [
-                    JobState::Completed,
-                    JobState::NeedsReview,
-                    JobState::Failed,
-                    JobState::Cancelled,
-                    JobState::Interrupted,
+
+                for (opt, lbl) in [
+                    (None, tr(lang, "Tất cả", "All")),
+                    (Some(JobState::Completed), tr(lang, "Hoàn tất", "Completed")),
+                    (Some(JobState::NeedsReview), tr(lang, "Cần xem", "Review")),
+                    (Some(JobState::Failed), tr(lang, "Lỗi", "Failed")),
                 ] {
-                    ui.selectable_value(&mut local.history_state_filter, Some(st), st.as_str());
+                    if segmented_tab(ui, tokens, local.history_state_filter == opt, lbl).clicked() {
+                        local.history_state_filter = opt;
+                        local.history_page = 0;
+                        trigger_history_query(local, ctrl, rt, page_size);
+                    }
                 }
-            });
 
-        ui.checkbox(
-            &mut local.history_newest_first,
-            tr(lang, "Mới nhất trước", "Newest first"),
-        );
-
-        if ui
-            .add(styled_button(
-                tr(lang, "Lọc", "Apply"),
-                ButtonVariant::Primary,
-                tokens,
-            ))
-            .clicked()
-        {
-            local.history_page = 0;
-            trigger_history_query(local, ctrl, rt, page_size);
-        }
-
-        if !local.history_selected.is_empty()
-            && ui
-                .add(styled_button(
-                    &format!(
-                        "{} ({})",
-                        tr(lang, "Xóa đã chọn", "Delete selected"),
-                        local.history_selected.len()
-                    ),
-                    ButtonVariant::Danger,
+                if segmented_tab(
+                    ui,
                     tokens,
-                ))
+                    local.history_newest_first,
+                    if local.history_newest_first {
+                        tr(lang, "Mới nhất ↓", "Newest ↓")
+                    } else {
+                        tr(lang, "Cũ nhất ↑", "Oldest ↑")
+                    },
+                )
                 .clicked()
-        {
-            let c = ctrl.clone();
-            let ids: Vec<Uuid> = local.history_selected.drain().collect();
-            rt.spawn(async move {
-                let _ = c.delete_jobs_batch(ids).await;
-            });
-        }
+                {
+                    local.history_newest_first = !local.history_newest_first;
+                    local.history_page = 0;
+                    trigger_history_query(local, ctrl, rt, page_size);
+                }
 
-        if !snap.history.is_empty()
-            && ui
-                .add(styled_button(
-                    tr(lang, "Xóa tất cả", "Clear all"),
-                    ButtonVariant::Ghost,
-                    tokens,
-                ))
-                .clicked()
-        {
-            local.confirm_clear_history = true;
-        }
-    });
+                if ui
+                    .add(styled_button(
+                        tr(lang, "Tìm", "Apply"),
+                        ButtonVariant::Primary,
+                        tokens,
+                    ))
+                    .clicked()
+                {
+                    local.history_page = 0;
+                    trigger_history_query(local, ctrl, rt, page_size);
+                }
+
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if !snap.history.is_empty()
+                        && ui
+                            .add(styled_button(
+                                tr(lang, "Xóa tất cả", "Clear all"),
+                                ButtonVariant::Ghost,
+                                tokens,
+                            ))
+                            .clicked()
+                    {
+                        local.confirm_clear_history = true;
+                    }
+                    if !local.history_selected.is_empty()
+                        && ui
+                            .add(styled_button(
+                                &format!(
+                                    "{} ({})",
+                                    tr(lang, "Xóa đã chọn", "Delete selected"),
+                                    local.history_selected.len()
+                                ),
+                                ButtonVariant::Danger,
+                                tokens,
+                            ))
+                            .clicked()
+                    {
+                        let c = ctrl.clone();
+                        let ids: Vec<Uuid> = local.history_selected.drain().collect();
+                        rt.spawn(async move {
+                            let _ = c.delete_jobs_batch(ids).await;
+                        });
+                    }
+                });
+            });
+        });
 
     if local.confirm_clear_history {
         ui.add_space(SPACE_SM);
-        raised_card_frame(tokens, tokens.status_danger).show(ui, |ui| {
+        accent_bar_card(ui, tokens, tokens.status_danger, |ui| {
             ui.label(
                 RichText::new(format!(
                     "{} ({} {})",
@@ -158,7 +174,7 @@ pub fn render_history(
                 ))
                 .color(tokens.status_warning),
             );
-            ui.add_space(4.0);
+            ui.add_space(6.0);
             ui.horizontal(|ui| {
                 if ui
                     .add(styled_button(
@@ -205,66 +221,106 @@ pub fn render_history(
         return;
     }
 
-    let scroll_h = (ui.available_height() - 60.0).clamp(240.0, 520.0);
+    let scroll_h = (ui.available_height() - 68.0).clamp(240.0, 540.0);
     card_frame(tokens).show(ui, |ui| {
         ScrollArea::vertical()
             .id_salt("history_rows_scroll")
             .max_height(scroll_h)
             .show(ui, |ui| {
                 for job in &snap.history {
-                    ui.horizontal_wrapped(|ui| {
-                        let mut sel = local.history_selected.contains(&job.job_id);
-                        if ui.checkbox(&mut sel, "").changed() {
-                            if sel {
-                                local.history_selected.insert(job.job_id);
-                            } else {
-                                local.history_selected.remove(&job.job_id);
-                            }
-                        }
-                        ui.monospace(
-                            job.created_at
-                                .with_timezone(&Local)
-                                .format("%Y-%m-%d %H:%M")
-                                .to_string(),
-                        );
-                        ui.label(
-                            RichText::new(job.exam_title.as_deref().unwrap_or("Untitled")).strong(),
-                        );
-                        ui.label(RichText::new(&job.provider_name).color(tokens.text_secondary));
-                        let col = match job.state {
-                            JobState::Completed => tokens.status_success,
-                            JobState::NeedsReview => tokens.status_warning,
-                            JobState::Failed | JobState::Interrupted => tokens.status_danger,
-                            _ => tokens.accent_primary,
-                        };
-                        status_badge(ui, job.state.as_str(), col);
-                        if ui.small_button(tr(lang, "Mở", "Open")).clicked() {
-                            let c = ctrl.clone();
-                            let jid = job.job_id;
-                            rt.spawn(async move {
-                                let _ = c.load_result_into_view(jid).await;
+                    let col = match job.state {
+                        JobState::Completed => tokens.status_success,
+                        JobState::NeedsReview => tokens.status_warning,
+                        JobState::Failed | JobState::Interrupted => tokens.status_danger,
+                        _ => tokens.accent_primary,
+                    };
+                    raised_card_frame(tokens, tokens.border_subtle)
+                        .inner_margin(egui::Margin::symmetric(12, 8))
+                        .show(ui, |ui| {
+                            ui.horizontal_wrapped(|ui| {
+                                let mut sel = local.history_selected.contains(&job.job_id);
+                                if ui.checkbox(&mut sel, "").changed() {
+                                    if sel {
+                                        local.history_selected.insert(job.job_id);
+                                    } else {
+                                        local.history_selected.remove(&job.job_id);
+                                    }
+                                }
+                                ui.label(
+                                    RichText::new(
+                                        job.created_at
+                                            .with_timezone(&Local)
+                                            .format("%d/%m %H:%M")
+                                            .to_string(),
+                                    )
+                                    .monospace()
+                                    .small()
+                                    .color(tokens.text_disabled),
+                                );
+                                ui.label(
+                                    RichText::new(job.exam_title.as_deref().unwrap_or("Untitled"))
+                                        .strong(),
+                                );
+                                ui.label(
+                                    RichText::new(&job.provider_name)
+                                        .small()
+                                        .color(tokens.text_secondary),
+                                );
+                                status_badge(ui, job.state.as_str(), col);
+                                if let Some(ms) = job.duration_ms {
+                                    ui.label(
+                                        RichText::new(format!("{ms} ms"))
+                                            .small()
+                                            .color(tokens.text_disabled),
+                                    );
+                                }
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if ui
+                                            .add(styled_button(
+                                                tr(lang, "Xóa", "Delete"),
+                                                ButtonVariant::Ghost,
+                                                tokens,
+                                            ))
+                                            .clicked()
+                                        {
+                                            let c = ctrl.clone();
+                                            let jid = job.job_id;
+                                            rt.spawn(async move {
+                                                let _ = c.delete_job(jid).await;
+                                            });
+                                        }
+                                        if ui
+                                            .add(styled_button(
+                                                tr(lang, "Mở đáp án", "Open"),
+                                                ButtonVariant::Secondary,
+                                                tokens,
+                                            ))
+                                            .clicked()
+                                        {
+                                            let c = ctrl.clone();
+                                            let jid = job.job_id;
+                                            rt.spawn(async move {
+                                                let _ = c.load_result_into_view(jid).await;
+                                            });
+                                            local.current_page = NavPage::Results;
+                                        }
+                                    },
+                                );
                             });
-                            local.current_page = NavPage::Results;
-                        }
-                        if ui.small_button(tr(lang, "Xóa", "Delete")).clicked() {
-                            let c = ctrl.clone();
-                            let jid = job.job_id;
-                            rt.spawn(async move {
-                                let _ = c.delete_job(jid).await;
-                            });
-                        }
-                    });
-                    ui.separator();
+                        });
+                    ui.add_space(5.0);
                 }
             });
 
-        ui.add_space(6.0);
+        ui.add_space(8.0);
         ui.horizontal(|ui| {
             if ui
                 .add_enabled(
                     local.history_page > 0,
                     styled_button(
-                        tr(lang, "Trang trước", "Previous"),
+                        tr(lang, "← Trang trước", "← Previous"),
                         ButtonVariant::Secondary,
                         tokens,
                     ),
@@ -290,7 +346,7 @@ pub fn render_history(
                 .add_enabled(
                     has_next,
                     styled_button(
-                        tr(lang, "Trang sau", "Next"),
+                        tr(lang, "Trang sau →", "Next →"),
                         ButtonVariant::Secondary,
                         tokens,
                     ),

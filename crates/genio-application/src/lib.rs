@@ -1207,7 +1207,7 @@ impl AppController {
             g.capture_feed.insert(
                 0,
                 format!(
-                    "[{}] Đã mở {} (CDP loopback 127.0.0.1:{})",
+                    "[{}] Đã mở {} (loopback 127.0.0.1:{})",
                     Utc::now().format("%H:%M:%S"),
                     session.browser_name,
                     session.cdp_port

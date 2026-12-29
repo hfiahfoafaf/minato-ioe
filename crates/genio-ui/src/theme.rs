@@ -37,7 +37,7 @@ pub fn configure_fonts(ctx: &egui::Context) {
     ctx.set_fonts(build_font_definitions());
 }
 
-/// Semantic design tokens for GENIO Desktop ("Graphite Night" dark / "Cloud Paper" light).
+/// Semantic design tokens for Minato IOE ("Obsidian Mint" dark / "Porcelain Mint" light).
 #[derive(Debug, Clone, Copy)]
 pub struct ThemeTokens {
     pub is_dark: bool,
@@ -47,6 +47,7 @@ pub struct ThemeTokens {
     pub surface_2: Color32,
     pub surface_3: Color32,
     pub border_subtle: Color32,
+    pub border_strong: Color32,
     pub text_primary: Color32,
     pub text_secondary: Color32,
     pub text_disabled: Color32,
@@ -61,13 +62,14 @@ pub struct ThemeTokens {
 
 pub const SPACE_XS: f32 = 4.0;
 pub const SPACE_SM: f32 = 8.0;
-pub const SPACE_MD: f32 = 12.0;
-pub const SPACE_LG: f32 = 16.0;
+pub const SPACE_MD: f32 = 14.0;
+pub const SPACE_LG: f32 = 18.0;
+#[allow(dead_code)]
 pub const SPACE_XL: f32 = 24.0;
 
-pub const RADIUS_CONTROL: u8 = 8;
-pub const RADIUS_CARD: u8 = 12;
-pub const RADIUS_MODAL: u8 = 14;
+pub const RADIUS_CONTROL: u8 = 9;
+pub const RADIUS_CARD: u8 = 14;
+pub const RADIUS_MODAL: u8 = 16;
 pub const RADIUS_PILL: u8 = 255;
 
 pub fn tokens_for(mode: ThemeMode, system_dark: bool) -> ThemeTokens {
@@ -78,46 +80,48 @@ pub fn tokens_for(mode: ThemeMode, system_dark: bool) -> ThemeTokens {
     };
 
     if dark {
-        // Dark theme — "Graphite Night"
+        // Dark theme — "Obsidian Mint"
         ThemeTokens {
             is_dark: true,
-            bg_canvas: Color32::from_rgb(0x0B, 0x0F, 0x14),
-            bg_sidebar: Color32::from_rgb(0x0E, 0x14, 0x1D),
-            surface_1: Color32::from_rgb(0x12, 0x1B, 0x27),
-            surface_2: Color32::from_rgb(0x18, 0x24, 0x34),
-            surface_3: Color32::from_rgb(0x20, 0x2E, 0x40),
-            border_subtle: Color32::from_rgb(0x25, 0x34, 0x48),
-            text_primary: Color32::from_rgb(0xF2, 0xF6, 0xFC),
-            text_secondary: Color32::from_rgb(0xA5, 0xB2, 0xC4),
-            text_disabled: Color32::from_rgb(0x68, 0x77, 0x8B),
-            accent_primary: Color32::from_rgb(0x55, 0xC7, 0xE8),
-            accent_secondary: Color32::from_rgb(0x8C, 0x9C, 0xF7),
-            accent_on_primary: Color32::from_rgb(0x0B, 0x0F, 0x14),
-            status_success: Color32::from_rgb(0x4B, 0xCB, 0x91),
-            status_warning: Color32::from_rgb(0xE8, 0xB4, 0x5C),
-            status_danger: Color32::from_rgb(0xF1, 0x78, 0x82),
-            modal_scrim: Color32::from_black_alpha(150),
+            bg_canvas: Color32::from_rgb(0x09, 0x0D, 0x12),
+            bg_sidebar: Color32::from_rgb(0x0D, 0x13, 0x1B),
+            surface_1: Color32::from_rgb(0x11, 0x19, 0x23),
+            surface_2: Color32::from_rgb(0x17, 0x22, 0x30),
+            surface_3: Color32::from_rgb(0x1E, 0x2C, 0x3E),
+            border_subtle: Color32::from_rgb(0x24, 0x34, 0x47),
+            border_strong: Color32::from_rgb(0x32, 0x47, 0x60),
+            text_primary: Color32::from_rgb(0xF1, 0xF5, 0xFA),
+            text_secondary: Color32::from_rgb(0x9E, 0xB0, 0xC6),
+            text_disabled: Color32::from_rgb(0x62, 0x74, 0x8A),
+            accent_primary: Color32::from_rgb(0x38, 0xD9, 0xB8),
+            accent_secondary: Color32::from_rgb(0x8B, 0x9D, 0xFF),
+            accent_on_primary: Color32::from_rgb(0x07, 0x13, 0x17),
+            status_success: Color32::from_rgb(0x3C, 0xD0, 0x8C),
+            status_warning: Color32::from_rgb(0xF0, 0xB8, 0x5A),
+            status_danger: Color32::from_rgb(0xF4, 0x76, 0x84),
+            modal_scrim: Color32::from_black_alpha(165),
         }
     } else {
-        // Light theme — "Cloud Paper"
+        // Light theme — "Porcelain Mint"
         ThemeTokens {
             is_dark: false,
-            bg_canvas: Color32::from_rgb(0xF3, 0xF6, 0xFA),
-            bg_sidebar: Color32::from_rgb(0xEA, 0xF0, 0xF6),
+            bg_canvas: Color32::from_rgb(0xF4, 0xF7, 0xFA),
+            bg_sidebar: Color32::from_rgb(0xEB, 0xF1, 0xF6),
             surface_1: Color32::from_rgb(0xFF, 0xFF, 0xFF),
-            surface_2: Color32::from_rgb(0xF8, 0xFA, 0xFD),
-            surface_3: Color32::from_rgb(0xED, 0xF3, 0xF9),
-            border_subtle: Color32::from_rgb(0xD7, 0xE1, 0xEC),
-            text_primary: Color32::from_rgb(0x15, 0x22, 0x36),
-            text_secondary: Color32::from_rgb(0x53, 0x65, 0x7C),
-            text_disabled: Color32::from_rgb(0x87, 0x95, 0xA7),
-            accent_primary: Color32::from_rgb(0x08, 0x7F, 0xA5),
-            accent_secondary: Color32::from_rgb(0x56, 0x6A, 0xD6),
+            surface_2: Color32::from_rgb(0xF7, 0xFA, 0xFD),
+            surface_3: Color32::from_rgb(0xEB, 0xF2, 0xF8),
+            border_subtle: Color32::from_rgb(0xD4, 0xDF, 0xE9),
+            border_strong: Color32::from_rgb(0xB4, 0xC5, 0xD6),
+            text_primary: Color32::from_rgb(0x11, 0x1D, 0x2D),
+            text_secondary: Color32::from_rgb(0x4C, 0x5F, 0x75),
+            text_disabled: Color32::from_rgb(0x83, 0x94, 0xA7),
+            accent_primary: Color32::from_rgb(0x0A, 0x7E, 0x6E),
+            accent_secondary: Color32::from_rgb(0x4F, 0x62, 0xD4),
             accent_on_primary: Color32::WHITE,
-            status_success: Color32::from_rgb(0x14, 0x7C, 0x55),
-            status_warning: Color32::from_rgb(0x8B, 0x5A, 0x0B),
-            status_danger: Color32::from_rgb(0xB4, 0x23, 0x35),
-            modal_scrim: Color32::from_black_alpha(110),
+            status_success: Color32::from_rgb(0x12, 0x7A, 0x52),
+            status_warning: Color32::from_rgb(0x8A, 0x56, 0x08),
+            status_danger: Color32::from_rgb(0xB8, 0x23, 0x36),
+            modal_scrim: Color32::from_black_alpha(115),
         }
     }
 }
@@ -150,8 +154,9 @@ pub fn apply_theme(
     visuals.window_fill = tokens.surface_1;
     visuals.window_stroke = Stroke::new(1.0, tokens.border_subtle);
     visuals.window_corner_radius = CornerRadius::same(RADIUS_MODAL);
-    visuals.extreme_bg_color = tokens.surface_2;
+    visuals.extreme_bg_color = tokens.bg_sidebar;
     visuals.faint_bg_color = tokens.surface_2;
+
     visuals.widgets.noninteractive.bg_fill = tokens.surface_1;
     visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0, tokens.text_primary);
     visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, tokens.border_subtle);
@@ -180,8 +185,9 @@ pub fn apply_theme(
         style.visuals = visuals;
         style.animation_time = if reduce_motion { 0.0 } else { 0.12 };
         style.spacing.item_spacing = egui::vec2(SPACE_SM, SPACE_SM);
-        style.spacing.button_padding = egui::vec2(SPACE_MD, 6.0);
-        style.spacing.interact_size.y = 30.0;
+        style.spacing.button_padding = egui::vec2(12.0, 6.5);
+        style.spacing.interact_size.y = 32.0;
+        style.spacing.scroll.bar_width = 6.0;
     });
 
     tokens

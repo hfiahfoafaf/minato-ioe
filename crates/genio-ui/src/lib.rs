@@ -10,13 +10,17 @@ use std::time::{Duration, Instant};
 
 use egui::RichText;
 use genio_application::AppController;
-use genio_domain::{AppLifecycleState, AuthMode, CaptureSource, CaptureState, ErrorAction};
+use genio_domain::{
+    AppLifecycleState, AuthMode, CaptureSource, CaptureState, ErrorAction, ThemeMode,
+    ValidationStatus,
+};
 use tokio::runtime::Handle;
 use tokio::sync::oneshot;
 use uuid::Uuid;
 
 use crate::components::{
-    ButtonVariant, icon_button, render_toast_stack, show_modal_frame, status_badge, styled_button,
+    ButtonVariant, brand_logo, icon_button, nav_item, raised_card_frame, render_toast_stack,
+    segmented_tab, show_modal_frame, status_badge, styled_button,
 };
 use crate::pages::{
     render_capture, render_diagnostics, render_history, render_overview, render_providers,
@@ -124,6 +128,34 @@ impl GenioEguiApp {
                     }
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                 }
+            }
+        });
+    }
+
+    fn handle_keyboard_shortcuts(&mut self, ctx: &egui::Context) {
+        if ctx.egui_wants_keyboard_input() {
+            return;
+        }
+        ctx.input(|i| {
+            if !i.modifiers.command {
+                return;
+            }
+            if i.key_pressed(egui::Key::Num1) {
+                self.local.current_page = NavPage::Overview;
+            } else if i.key_pressed(egui::Key::Num2) {
+                self.local.current_page = NavPage::Capture;
+            } else if i.key_pressed(egui::Key::Num3) {
+                self.local.current_page = NavPage::Questions;
+            } else if i.key_pressed(egui::Key::Num4) {
+                self.local.current_page = NavPage::Results;
+            } else if i.key_pressed(egui::Key::Num5) {
+                self.local.current_page = NavPage::History;
+            } else if i.key_pressed(egui::Key::Num6) {
+                self.local.current_page = NavPage::Providers;
+            } else if i.key_pressed(egui::Key::Num7) {
+                self.local.current_page = NavPage::Logs;
+            } else if i.key_pressed(egui::Key::Num8) {
+                self.local.current_page = NavPage::Settings;
             }
         });
     }
@@ -331,6 +363,8 @@ impl eframe::App for GenioEguiApp {
             }
         }
 
+        self.handle_keyboard_shortcuts(&ctx);
+
         let reduce_motion = snap.config.app.reduce_motion || snap.config.app.low_resource_mode;
         let tokens = apply_theme(
             &ctx,
@@ -342,7 +376,7 @@ impl eframe::App for GenioEguiApp {
         // Non-blocking shutdown state machine (zero block_on on UI thread)
         self.handle_shutdown_lifecycle(&ctx, &tokens, !snap.active_jobs.is_empty(), lang);
 
-        // Event-driven repaint cadence: 0 Hz when completely idle; slow fallback when active
+        // Event-driven repaint cadence
         if !snap.active_jobs.is_empty() {
             let ms = if snap.config.app.low_resource_mode {
                 300
@@ -362,47 +396,49 @@ impl eframe::App for GenioEguiApp {
         let win_width = ctx.content_rect().width();
         let is_listening = snap.active_capture_session_id.is_some();
 
-        // Top bar (50 px)
+        // Top Command Bar (54 px)
         egui::Panel::top("genio_topbar")
-            .exact_size(50.0)
+            .exact_size(54.0)
             .frame(
                 egui::Frame::NONE
                     .fill(tokens.bg_sidebar)
                     .stroke(egui::Stroke::new(1.0, tokens.border_subtle))
-                    .inner_margin(egui::Margin::symmetric(14, 8)),
+                    .inner_margin(egui::Margin::symmetric(16, 10)),
             )
             .show(ui, |ui| {
                 ui.horizontal_centered(|ui| {
-                    ui.label(
-                        RichText::new("Minato IOE")
-                            .strong()
-                            .size(16.0)
-                            .color(tokens.text_primary),
-                    );
-                    ui.label(RichText::new("/").color(tokens.text_disabled));
+                    if self.mini_mode {
+                        brand_logo(ui, &tokens, 24.0);
+                        ui.add_space(4.0);
+                    }
                     let page_title = match self.local.current_page {
                         NavPage::Overview => tr(lang, "Tổng quan", "Overview"),
-                        NavPage::Capture => tr(lang, "Thu thập", "Capture"),
+                        NavPage::Capture => tr(lang, "Thu thập & Import", "Capture & Import"),
                         NavPage::Questions => tr(lang, "Câu hỏi", "Questions"),
-                        NavPage::Results => tr(lang, "Đáp án", "Answers"),
+                        NavPage::Results => tr(lang, "Bảng đáp án", "Answers"),
                         NavPage::History => tr(lang, "Lịch sử", "History"),
                         NavPage::Providers => "AI Providers",
                         NavPage::Logs => "Diagnostics",
                         NavPage::Settings => tr(lang, "Cài đặt", "Settings"),
                     };
-                    ui.label(RichText::new(page_title).color(tokens.text_secondary));
+                    ui.label(
+                        RichText::new(page_title)
+                            .strong()
+                            .size(15.5)
+                            .color(tokens.text_primary),
+                    );
                     ui.add_space(SPACE_SM);
 
                     if !snap.active_jobs.is_empty() {
                         status_badge(
                             ui,
-                            tr(lang, "Đang giải AI", "Solving"),
+                            tr(lang, "● Đang giải AI", "● Solving"),
                             tokens.accent_primary,
                         );
                     } else if snap.lifecycle == AppLifecycleState::SecretsUnavailable {
                         status_badge(
                             ui,
-                            tr(lang, "Keyring bị khóa", "Keyring Locked"),
+                            tr(lang, "● Keyring bị khóa", "● Keyring Locked"),
                             tokens.status_danger,
                         );
                     } else if is_listening {
@@ -412,28 +448,25 @@ impl eframe::App for GenioEguiApp {
                             tokens.status_success,
                         );
                     } else if snap.lifecycle == AppLifecycleState::Ready {
-                        status_badge(ui, "● Ready", tokens.status_success);
+                        status_badge(ui, tr(lang, "● Sẵn sàng", "● Ready"), tokens.status_success);
                     } else {
                         status_badge(
                             ui,
-                            tr(lang, "Cần API Key", "Setup Needed"),
+                            tr(lang, "● Cần API Key", "● Setup Needed"),
                             tokens.status_warning,
                         );
                     }
 
-                    if win_width >= 760.0 {
-                        let prov_name = snap
+                    if win_width >= 820.0 {
+                        let def_prof = snap
                             .config
                             .providers
                             .iter()
                             .find(|p| p.is_default)
-                            .map(|p| p.name.as_str())
-                            .unwrap_or(tr(lang, "Chưa chọn AI", "No Provider"));
-                        ui.label(
-                            RichText::new(format!("• {prov_name}"))
-                                .small()
-                                .color(tokens.text_secondary),
-                        );
+                            .or_else(|| snap.config.providers.first());
+                        if let Some(p) = def_prof {
+                            status_badge(ui, &p.model, tokens.accent_secondary);
+                        }
                     }
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -472,10 +505,36 @@ impl eframe::App for GenioEguiApp {
                             self.mini_mode = !self.mini_mode;
                         }
 
+                        // Instant Dark / Light theme toggle
+                        let theme_glyph = if tokens.is_dark { "☀" } else { "☾" };
+                        if icon_button(
+                            ui,
+                            theme_glyph,
+                            tr(lang, "Đổi giao diện Sáng / Tối", "Toggle Dark / Light theme"),
+                            false,
+                            &tokens,
+                        )
+                        .clicked()
+                        {
+                            let mut cfg = snap.config.clone();
+                            cfg.app.theme = if tokens.is_dark {
+                                ThemeMode::Light
+                            } else {
+                                ThemeMode::Dark
+                            };
+                            self.local.settings_draft = None;
+                            let c = self.ctrl.clone();
+                            self.rt.spawn(async move {
+                                let _ = c.save_config(cfg).await;
+                            });
+                        }
+
+                        ui.add_space(4.0);
+
                         if is_listening {
                             if ui
                                 .add(styled_button(
-                                    tr(lang, "Dừng", "Stop"),
+                                    tr(lang, "Dừng lắng nghe", "Stop"),
                                     ButtonVariant::Secondary,
                                     &tokens,
                                 ))
@@ -489,7 +548,7 @@ impl eframe::App for GenioEguiApp {
                         } else if !snap.discovered_browsers.is_empty()
                             && ui
                                 .add(styled_button(
-                                    tr(lang, "Lắng nghe", "Listen"),
+                                    tr(lang, "▶ Lắng nghe", "▶ Listen"),
                                     ButtonVariant::Primary,
                                     &tokens,
                                 ))
@@ -507,7 +566,13 @@ impl eframe::App for GenioEguiApp {
         // Compact mode navigation strip
         if self.mini_mode {
             egui::Panel::top("genio_mini_nav")
-                .exact_size(34.0)
+                .exact_size(40.0)
+                .frame(
+                    egui::Frame::NONE
+                        .fill(tokens.bg_sidebar)
+                        .stroke(egui::Stroke::new(1.0, tokens.border_subtle))
+                        .inner_margin(egui::Margin::symmetric(12, 6)),
+                )
                 .show(ui, |ui| {
                     ui.horizontal_centered(|ui| {
                         for (page, lbl) in [
@@ -517,8 +582,7 @@ impl eframe::App for GenioEguiApp {
                             (NavPage::Providers, "AI"),
                             (NavPage::Settings, tr(lang, "Cài đặt", "Settings")),
                         ] {
-                            if ui
-                                .selectable_label(self.local.current_page == page, lbl)
+                            if segmented_tab(ui, &tokens, self.local.current_page == page, lbl)
                                 .clicked()
                             {
                                 self.local.current_page = page;
@@ -528,10 +592,35 @@ impl eframe::App for GenioEguiApp {
                 });
         }
 
-        // Sidebar (208 px expanded / 60 px collapsed)
+        // Modern Sidebar (224 px expanded / 68 px collapsed)
         if !self.mini_mode {
-            let compact = self.local.sidebar_collapsed || win_width < 920.0;
-            let sidebar_width = if compact { 60.0 } else { 208.0 };
+            let compact = self.local.sidebar_collapsed || win_width < 940.0;
+            let sidebar_width = if compact { 68.0 } else { 224.0 };
+
+            let q_badge = snap
+                .current_exam
+                .as_ref()
+                .map(|e| e.questions.len().to_string());
+            let res_badge = snap.current_result.as_ref().map(|r| {
+                let v = r
+                    .items
+                    .iter()
+                    .filter(|i| i.validation_status == ValidationStatus::Valid)
+                    .count();
+                (
+                    format!("{v}/{}", r.items.len()),
+                    if r.needs_review {
+                        tokens.status_warning
+                    } else {
+                        tokens.status_success
+                    },
+                )
+            });
+            let hist_badge = if !snap.history.is_empty() {
+                Some(snap.history.len().to_string())
+            } else {
+                None
+            };
 
             egui::Panel::left("genio_sidebar")
                 .exact_size(sidebar_width)
@@ -540,114 +629,280 @@ impl eframe::App for GenioEguiApp {
                     egui::Frame::NONE
                         .fill(tokens.bg_sidebar)
                         .stroke(egui::Stroke::new(1.0, tokens.border_subtle))
-                        .inner_margin(egui::Margin::same(10)),
+                        .inner_margin(egui::Margin::symmetric(12, 14)),
                 )
                 .show(ui, |ui| {
-                    ui.add_space(2.0);
-                    let collapse_tip = if compact {
-                        tr(lang, "Mở rộng thanh điều hướng", "Expand sidebar")
-                    } else {
-                        tr(lang, "Thu gọn thanh điều hướng", "Collapse sidebar")
-                    };
-                    if ui
-                        .small_button(if compact { "»" } else { "«" })
-                        .on_hover_text(collapse_tip)
-                        .clicked()
-                    {
-                        self.local.sidebar_collapsed = !self.local.sidebar_collapsed;
-                    }
-                    ui.add_space(6.0);
-
-                    let nav_items = [
-                        (NavPage::Overview, "◈", tr(lang, "Tổng quan", "Overview")),
-                        (NavPage::Capture, "◎", tr(lang, "Thu thập", "Capture")),
-                        (NavPage::Questions, "▤", tr(lang, "Câu hỏi", "Questions")),
-                        (NavPage::Results, "◆", tr(lang, "Đáp án", "Answers")),
-                        (NavPage::History, "◷", tr(lang, "Lịch sử", "History")),
-                    ];
-                    for (page, icon, title) in nav_items {
-                        let text = if compact {
-                            icon.to_string()
-                        } else {
-                            format!("{icon}  {title}")
-                        };
-                        let mut resp = ui.selectable_label(self.local.current_page == page, text);
-                        if compact {
-                            resp = resp.on_hover_text(title);
-                        }
-                        if resp.clicked() {
-                            self.local.current_page = page;
-                        }
-                    }
-
-                    ui.add_space(8.0);
-                    ui.separator();
-                    ui.add_space(4.0);
-
-                    for (page, icon, title) in [
-                        (NavPage::Providers, "◉", "AI Providers"),
-                        (NavPage::Logs, "≡", "Diagnostics"),
-                        (NavPage::Settings, "▣", tr(lang, "Cài đặt", "Settings")),
-                    ] {
-                        let text = if compact {
-                            icon.to_string()
-                        } else {
-                            format!("{icon}  {title}")
-                        };
-                        let mut resp = ui.selectable_label(self.local.current_page == page, text);
-                        if compact {
-                            resp = resp.on_hover_text(title);
-                        }
-                        if resp.clicked() {
-                            self.local.current_page = page;
-                        }
-                    }
-
-                    ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
-                        ui.add_space(4.0);
+                    // Brand Header
+                    ui.horizontal(|ui| {
+                        brand_logo(ui, &tokens, 30.0);
                         if !compact {
-                            ui.label(
-                                RichText::new(format!(
-                                    "v{} · Linux Mint",
-                                    env!("CARGO_PKG_VERSION")
-                                ))
-                                .small()
-                                .color(tokens.text_disabled),
-                            );
-                            let browser_col = match snap.capture_state {
-                                CaptureState::Listening | CaptureState::PayloadReceived => {
-                                    tokens.status_success
-                                }
-                                CaptureState::Failed(_) => tokens.status_danger,
-                                _ => tokens.text_disabled,
-                            };
-                            ui.label(RichText::new("● Browser").small().color(browser_col));
-                            let api_ok = snap.config.providers.iter().any(|p| {
-                                p.enabled
-                                    && (p.auth_mode == AuthMode::None
-                                        || snap.secret_present.contains(&p.id))
+                            ui.add_space(4.0);
+                            ui.vertical(|ui| {
+                                ui.spacing_mut().item_spacing.y = 0.0;
+                                ui.label(
+                                    RichText::new("Minato IOE")
+                                        .size(15.0)
+                                        .strong()
+                                        .color(tokens.text_primary),
+                                );
+                                ui.label(
+                                    RichText::new("IOE AI Studio")
+                                        .size(10.5)
+                                        .color(tokens.text_disabled),
+                                );
                             });
-                            ui.label(RichText::new("● AI Provider").small().color(if api_ok {
-                                tokens.status_success
-                            } else {
-                                tokens.status_warning
-                            }));
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if icon_button(
+                                        ui,
+                                        "«",
+                                        tr(lang, "Thu gọn thanh bên", "Collapse sidebar"),
+                                        false,
+                                        &tokens,
+                                    )
+                                    .clicked()
+                                    {
+                                        self.local.sidebar_collapsed = true;
+                                    }
+                                },
+                            );
+                        }
+                    });
+                    if compact {
+                        ui.add_space(6.0);
+                        ui.centered_and_justified(|ui| {
+                            if icon_button(
+                                ui,
+                                "»",
+                                tr(lang, "Mở rộng thanh bên", "Expand sidebar"),
+                                false,
+                                &tokens,
+                            )
+                            .clicked()
+                            {
+                                self.local.sidebar_collapsed = false;
+                            }
+                        });
+                    }
+
+                    ui.add_space(16.0);
+                    if !compact {
+                        ui.label(
+                            RichText::new(tr(lang, "KHÔNG GIAN LÀM VIỆC", "WORKSPACE"))
+                                .size(10.5)
+                                .strong()
+                                .color(tokens.text_disabled),
+                        );
+                        ui.add_space(4.0);
+                    }
+
+                    let capture_badge = if is_listening {
+                        Some(("LIVE", tokens.status_success))
+                    } else {
+                        None
+                    };
+                    if nav_item(
+                        ui,
+                        &tokens,
+                        "◈",
+                        tr(lang, "Tổng quan", "Overview"),
+                        self.local.current_page == NavPage::Overview,
+                        compact,
+                        None,
+                    )
+                    .clicked()
+                    {
+                        self.local.current_page = NavPage::Overview;
+                    }
+                    if nav_item(
+                        ui,
+                        &tokens,
+                        "◎",
+                        tr(lang, "Thu thập", "Capture"),
+                        self.local.current_page == NavPage::Capture,
+                        compact,
+                        capture_badge,
+                    )
+                    .clicked()
+                    {
+                        self.local.current_page = NavPage::Capture;
+                    }
+                    if nav_item(
+                        ui,
+                        &tokens,
+                        "▤",
+                        tr(lang, "Câu hỏi", "Questions"),
+                        self.local.current_page == NavPage::Questions,
+                        compact,
+                        q_badge.as_deref().map(|s| (s, tokens.accent_primary)),
+                    )
+                    .clicked()
+                    {
+                        self.local.current_page = NavPage::Questions;
+                    }
+                    if nav_item(
+                        ui,
+                        &tokens,
+                        "◆",
+                        tr(lang, "Đáp án", "Answers"),
+                        self.local.current_page == NavPage::Results,
+                        compact,
+                        res_badge.as_ref().map(|(s, c)| (s.as_str(), *c)),
+                    )
+                    .clicked()
+                    {
+                        self.local.current_page = NavPage::Results;
+                    }
+                    if nav_item(
+                        ui,
+                        &tokens,
+                        "◷",
+                        tr(lang, "Lịch sử", "History"),
+                        self.local.current_page == NavPage::History,
+                        compact,
+                        hist_badge.as_deref().map(|s| (s, tokens.text_secondary)),
+                    )
+                    .clicked()
+                    {
+                        self.local.current_page = NavPage::History;
+                    }
+
+                    ui.add_space(12.0);
+                    ui.separator();
+                    ui.add_space(10.0);
+
+                    if !compact {
+                        ui.label(
+                            RichText::new(tr(lang, "HỆ THỐNG", "SYSTEM"))
+                                .size(10.5)
+                                .strong()
+                                .color(tokens.text_disabled),
+                        );
+                        ui.add_space(4.0);
+                    }
+
+                    let api_ok = snap.config.providers.iter().any(|p| {
+                        p.enabled
+                            && (p.auth_mode == AuthMode::None
+                                || snap.secret_present.contains(&p.id))
+                    });
+                    let prov_badge = if !api_ok {
+                        Some(("!", tokens.status_warning))
+                    } else {
+                        None
+                    };
+                    if nav_item(
+                        ui,
+                        &tokens,
+                        "◉",
+                        "AI Providers",
+                        self.local.current_page == NavPage::Providers,
+                        compact,
+                        prov_badge,
+                    )
+                    .clicked()
+                    {
+                        self.local.current_page = NavPage::Providers;
+                    }
+                    if nav_item(
+                        ui,
+                        &tokens,
+                        "≡",
+                        "Diagnostics",
+                        self.local.current_page == NavPage::Logs,
+                        compact,
+                        None,
+                    )
+                    .clicked()
+                    {
+                        self.local.current_page = NavPage::Logs;
+                    }
+                    if nav_item(
+                        ui,
+                        &tokens,
+                        "▣",
+                        tr(lang, "Cài đặt", "Settings"),
+                        self.local.current_page == NavPage::Settings,
+                        compact,
+                        None,
+                    )
+                    .clicked()
+                    {
+                        self.local.current_page = NavPage::Settings;
+                    }
+
+                    // Bottom System Status Dock
+                    ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
+                        if !compact {
+                            raised_card_frame(&tokens, tokens.border_subtle)
+                                .inner_margin(egui::Margin::symmetric(11, 9))
+                                .show(ui, |ui| {
+                                    ui.set_min_width(ui.available_width());
+                                    let browser_col = match snap.capture_state {
+                                        CaptureState::Listening | CaptureState::PayloadReceived => {
+                                            tokens.status_success
+                                        }
+                                        CaptureState::Failed(_) => tokens.status_danger,
+                                        _ => tokens.text_disabled,
+                                    };
+                                    let browser_lbl = match snap.capture_state {
+                                        CaptureState::Listening | CaptureState::PayloadReceived => {
+                                            tr(lang, "Browser: Đang nghe", "Browser: Live")
+                                        }
+                                        CaptureState::Failed(_) => "Browser: Lỗi",
+                                        _ => tr(lang, "Browser: Chờ", "Browser: Idle"),
+                                    };
+                                    ui.horizontal(|ui| {
+                                        ui.label(RichText::new("●").small().color(browser_col));
+                                        ui.label(
+                                            RichText::new(browser_lbl)
+                                                .small()
+                                                .color(tokens.text_secondary),
+                                        );
+                                    });
+                                    ui.horizontal(|ui| {
+                                        ui.label(RichText::new("●").small().color(if api_ok {
+                                            tokens.status_success
+                                        } else {
+                                            tokens.status_warning
+                                        }));
+                                        ui.label(
+                                            RichText::new(if api_ok {
+                                                tr(lang, "AI: Sẵn sàng", "AI: Ready")
+                                            } else {
+                                                tr(lang, "AI: Thiếu key", "AI: No key")
+                                            })
+                                            .small()
+                                            .color(tokens.text_secondary),
+                                        );
+                                    });
+                                    ui.add_space(2.0);
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "v{} · Ctrl+1..8",
+                                            env!("CARGO_PKG_VERSION")
+                                        ))
+                                        .size(10.5)
+                                        .color(tokens.text_disabled),
+                                    );
+                                });
                         }
                     });
                 });
         }
 
-        // Main content area (responsive padding: 14 px compact / 20 px wide)
+        // Main content area
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(tokens.bg_canvas))
             .show(ui, |ui| {
                 let mut nav_action = None;
                 let margin = if self.mini_mode {
-                    10
+                    12
                 } else if win_width < 1000.0 {
-                    14
+                    16
                 } else {
-                    20
+                    22
                 };
                 egui::Frame::NONE
                     .inner_margin(egui::Margin::same(margin))
