@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use egui::{RichText, ScrollArea};
-use genio_application::{AppController, UiStateSnapshot};
+use genio_application::{AppController, UiStateSnapshot, read_clipboard_text};
 use genio_domain::{CaptureSource, CaptureState, ErrorAction};
 use tokio::runtime::Handle;
 
@@ -447,6 +447,28 @@ pub fn render_capture(
                                 Err(e) => {
                                     local.import_error = Some(format!("Lỗi đọc file: {e}"));
                                 }
+                            }
+                        }
+                        if ui
+                            .add(styled_button(
+                                tr(lang, "Dán từ Clipboard", "Paste from Clipboard"),
+                                ButtonVariant::Secondary,
+                                tokens,
+                            ))
+                            .clicked()
+                        {
+                            if let Some(txt) = read_clipboard_text() {
+                                local.paste_json_text = txt;
+                                local.import_error = None;
+                            } else {
+                                local.import_error = Some(
+                                    tr(
+                                        lang,
+                                        "Không đọc được văn bản từ Clipboard.",
+                                        "Could not read text from clipboard.",
+                                    )
+                                    .to_string(),
+                                );
                             }
                         }
                         if ui

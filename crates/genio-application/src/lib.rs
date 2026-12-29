@@ -29,7 +29,8 @@ use uuid::Uuid;
 
 pub use genio_platform::{
     AppPaths, SingleInstanceGuard, acquire_single_instance_lock, acquire_single_instance_lock_at,
-    is_autostart_enabled, runtime_environment_summary, set_autostart,
+    is_autostart_enabled, read_clipboard_text, runtime_environment_summary,
+    sanitize_pasted_api_key, set_autostart,
 };
 
 #[derive(Default)]

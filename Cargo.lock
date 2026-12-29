@@ -1558,6 +1558,7 @@ dependencies = [
 name = "genio-platform"
 version = "0.2.0"
 dependencies = [
+ "arboard",
  "genio-secrets",
  "libc",
  "thiserror 2.0.24",

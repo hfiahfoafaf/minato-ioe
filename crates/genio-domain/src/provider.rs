@@ -124,7 +124,7 @@ impl Default for ProviderProfile {
             base_url: "https://generativelanguage.googleapis.com".to_string(),
             path: "/v1beta/models/{{model}}:generateContent".to_string(),
             api_version: Some("v1beta".to_string()),
-            model: "gemini-2.5-flash".to_string(),
+            model: "gemini-3.1-flash-lite".to_string(),
             display_label: None,
             auth_mode: AuthMode::GoogleApiKey,
             secret_ref: Some("genio/provider/default-gemini".to_string()),

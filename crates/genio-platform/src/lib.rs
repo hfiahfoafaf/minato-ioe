@@ -1,5 +1,6 @@
 pub mod autostart;
 pub mod browser_discovery;
+pub mod clipboard;
 pub mod instance_lock;
 pub mod paths;
 pub mod process;
@@ -15,6 +16,7 @@ pub use browser_discovery::{
     BrowserCandidate, BrowserKind, BrowserProtocol, discover_installed_browsers,
     validate_custom_browser_executable,
 };
+pub use clipboard::{read_clipboard_text, sanitize_pasted_api_key};
 pub use instance_lock::{
     SingleInstanceGuard, acquire_single_instance_lock, acquire_single_instance_lock_at,
 };

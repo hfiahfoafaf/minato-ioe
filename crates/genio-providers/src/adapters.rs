@@ -742,6 +742,7 @@ fn extract_stream_delta_text(p: &ProviderProfile, val: &Value) -> Option<String>
             .and_then(Value::as_array)
             .map(|arr| {
                 arr.iter()
+                    .filter(|part| !part.get("thought").and_then(Value::as_bool).unwrap_or(false))
                     .filter_map(|part| part.get("text").and_then(Value::as_str))
                     .collect::<String>()
             })
@@ -787,6 +788,7 @@ fn extract_single_json_value(
                 .and_then(|parts| parts.as_array())
                 .map(|arr| {
                     arr.iter()
+                        .filter(|p| !p.get("thought").and_then(Value::as_bool).unwrap_or(false))
                         .filter_map(|p| p.get("text").and_then(Value::as_str))
                         .collect::<Vec<_>>()
                         .join("\n")

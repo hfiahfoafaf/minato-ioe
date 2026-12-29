@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use egui::{RichText, ScrollArea};
-use genio_application::AppController;
+use genio_application::{AppController, read_clipboard_text, sanitize_pasted_api_key};
 use genio_domain::{
     AuthMode, ErrorAction, HttpMethodKind, NotificationLevel, ProviderKind, StreamFormat,
 };
@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use tokio::runtime::Handle;
 
 use crate::components::{ButtonVariant, styled_button};
-use crate::state::UiLocalState;
+use crate::state::{ToastLevel, UiLocalState};
 use crate::theme::ThemeTokens;
 
 pub fn render_provider_editor(
@@ -24,6 +24,7 @@ pub fn render_provider_editor(
     rt: &Handle,
 ) {
     let mut close_editor = false;
+    let mut pending_toast: Option<(ToastLevel, String)> = None;
     let Some(ref mut prof) = local.editing_profile else {
         ui.label(
             RichText::new("Chọn Sửa (Edit) hoặc thêm profile mới ở phía trên để cấu hình.")
@@ -72,6 +73,46 @@ pub fn render_provider_editor(
                         ui.label("Model ID:");
                         ui.text_edit_singleline(&mut prof.model);
                     });
+                    if prof.kind == ProviderKind::GeminiNative {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(
+                                RichText::new("Gợi ý nhanh:")
+                                    .small()
+                                    .color(tokens.text_secondary),
+                            );
+                            for (model_id, tip) in [
+                                (
+                                    "gemini-3.1-flash-lite",
+                                    "Nhanh & rẻ nhất (~0.8s, $0.25/$1.50 per 1M tokens) — Khuyên dùng",
+                                ),
+                                (
+                                    "gemini-3.5-flash-lite",
+                                    "Thông minh hơn, JSON gọn (~0.9s, $0.30/$2.50 per 1M tokens)",
+                                ),
+                                (
+                                    "gemini-flash-lite-latest",
+                                    "Tự động dùng bản Flash-Lite mới nhất",
+                                ),
+                            ] {
+                                if ui
+                                    .selectable_label(prof.model == model_id, model_id)
+                                    .on_hover_text(tip)
+                                    .clicked()
+                                {
+                                    prof.model = model_id.to_string();
+                                }
+                            }
+                        });
+                        if prof.model.to_ascii_lowercase().contains("2.5") {
+                            ui.label(
+                                RichText::new(
+                                    "Lưu ý: Key AI Studio mới không còn gọi được Gemini 2.5 (HTTP 404). Nên chọn gemini-3.1-flash-lite hoặc gemini-3.5-flash-lite.",
+                                )
+                                .small()
+                                .color(tokens.status_warning),
+                            );
+                        }
+                    }
                     ui.monospace(format!("Final URL: {}", prof.preview_final_url()));
                     if prof
                         .base_url
@@ -128,15 +169,96 @@ pub fn render_provider_editor(
                     }
 
                     if prof.auth_mode != AuthMode::None {
-                        ui.horizontal(|ui| {
+                        let mut trigger_paste = false;
+                        ui.horizontal_wrapped(|ui| {
                             ui.label("API Key:");
-                            ui.add(
+                            let key_resp = ui.add(
                                 egui::TextEdit::singleline(&mut local.editor_api_key)
                                     .password(!local.editor_show_key)
-                                    .hint_text("Để trống nếu giữ key hiện có"),
+                                    .desired_width(240.0)
+                                    .hint_text("Ctrl+V hoặc bấm Dán (để trống nếu giữ key cũ)"),
                             );
+                            key_resp.context_menu(|ui| {
+                                if ui.button("Dán từ Clipboard (Paste)").clicked() {
+                                    trigger_paste = true;
+                                    ui.close();
+                                }
+                                if !local.editor_api_key.is_empty()
+                                    && ui.button("Xóa (Clear)").clicked()
+                                {
+                                    local.editor_api_key.clear();
+                                    ui.close();
+                                }
+                            });
+                            if key_resp.has_focus() {
+                                let fallback_paste = ui.input(|i| {
+                                    let shift_ins =
+                                        i.modifiers.shift && i.key_pressed(egui::Key::Insert);
+                                    let has_paste = i
+                                        .events
+                                        .iter()
+                                        .any(|ev| matches!(ev, egui::Event::Paste(_)));
+                                    let cmd_v = i.modifiers.command
+                                        && i.key_pressed(egui::Key::V)
+                                        && !has_paste;
+                                    shift_ins || cmd_v
+                                });
+                                if fallback_paste {
+                                    trigger_paste = true;
+                                }
+                            }
+                            if ui
+                                .small_button("Dán")
+                                .on_hover_text("Dán API key trực tiếp từ Clipboard")
+                                .clicked()
+                            {
+                                trigger_paste = true;
+                            }
                             ui.checkbox(&mut local.editor_show_key, "Show");
+                            if !local.editor_api_key.is_empty()
+                                && ui
+                                    .small_button("×")
+                                    .on_hover_text("Xóa ô nhập API key")
+                                    .clicked()
+                            {
+                                local.editor_api_key.clear();
+                            }
                         });
+                        if trigger_paste {
+                            if let Some(raw) = read_clipboard_text() {
+                                let cleaned = sanitize_pasted_api_key(&raw);
+                                if cleaned.is_empty() {
+                                    local.editor_error = Some(
+                                        "Clipboard chỉ chứa khoảng trắng, không có API key."
+                                            .to_string(),
+                                    );
+                                } else {
+                                    let len = cleaned.len();
+                                    local.editor_api_key = cleaned;
+                                    local.editor_delete_key = false;
+                                    local.editor_error = None;
+                                    pending_toast = Some((
+                                        ToastLevel::Success,
+                                        format!("Đã dán API key ({len} ký tự). Nhấn Save để lưu."),
+                                    ));
+                                }
+                            } else {
+                                local.editor_error = Some(
+                                    "Không đọc được văn bản từ Clipboard (hãy copy lại API key rồi thử bấm Dán)."
+                                        .to_string(),
+                                );
+                            }
+                        }
+                        if !local.editor_api_key.trim().is_empty() {
+                            let cleaned_len = sanitize_pasted_api_key(&local.editor_api_key).len();
+                            ui.label(
+                                RichText::new(format!(
+                                    "Đã nhập key mới ({cleaned_len} ký tự) — nhấn Save (hoặc Test Connection) để lưu vào Keyring."
+                                ))
+                                .small()
+                                .color(tokens.status_success),
+                            );
+                        }
                         ui.checkbox(&mut local.editor_delete_key, "Delete stored key on Save");
                     }
                 });
@@ -336,10 +458,11 @@ pub fn render_provider_editor(
                         Ok(()) => {
                             let c = ctrl.clone();
                             let p_clone = prof.clone();
-                            let new_key = if local.editor_api_key.trim().is_empty() {
+                            let cleaned_key = sanitize_pasted_api_key(&local.editor_api_key);
+                            let new_key = if cleaned_key.is_empty() {
                                 None
                             } else {
-                                Some(local.editor_api_key.clone())
+                                Some(cleaned_key)
                             };
                             let del_key = local.editor_delete_key;
                             rt.spawn(async move {
@@ -357,6 +480,10 @@ pub fn render_provider_editor(
                             });
                             local.editor_api_key.clear();
                             local.editor_error = None;
+                            pending_toast = Some((
+                                ToastLevel::Success,
+                                "Đã lưu cấu hình provider.".to_string(),
+                            ));
                         }
                         Err(e) => {
                             local.editor_error = Some(e.details().user_message);
@@ -371,11 +498,44 @@ pub fn render_provider_editor(
                     ))
                     .clicked()
                 {
-                    let c = ctrl.clone();
-                    let pid = prof.id.clone();
-                    rt.spawn(async move {
-                        c.test_provider_connection(&pid).await;
-                    });
+                    match validate_profile(prof) {
+                        Ok(()) => {
+                            let c = ctrl.clone();
+                            let p_clone = prof.clone();
+                            let pid = prof.id.clone();
+                            let cleaned_key = sanitize_pasted_api_key(&local.editor_api_key);
+                            let new_key = if cleaned_key.is_empty() {
+                                None
+                            } else {
+                                Some(cleaned_key)
+                            };
+                            let del_key = local.editor_delete_key;
+                            rt.spawn(async move {
+                                if let Err(e) =
+                                    c.save_provider_profile(p_clone, new_key, del_key).await
+                                {
+                                    let d = e.details();
+                                    c.push_notification(
+                                        NotificationLevel::Error,
+                                        "Save Provider",
+                                        &d.user_message,
+                                        ErrorAction::OpenProviders,
+                                    );
+                                    return;
+                                }
+                                c.test_provider_connection(&pid).await;
+                            });
+                            local.editor_api_key.clear();
+                            local.editor_error = None;
+                            pending_toast = Some((
+                                ToastLevel::Info,
+                                "Đang lưu & kiểm tra kết nối provider...".to_string(),
+                            ));
+                        }
+                        Err(e) => {
+                            local.editor_error = Some(e.details().user_message);
+                        }
+                    }
                 }
                 if ui
                     .add(styled_button("Cancel", ButtonVariant::Ghost, tokens))
@@ -389,5 +549,8 @@ pub fn render_provider_editor(
 
     if close_editor {
         local.editing_profile = None;
+    }
+    if let Some((lvl, msg)) = pending_toast {
+        local.push_toast(lvl, msg);
     }
 }
