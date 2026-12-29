@@ -568,7 +568,7 @@ pub fn render_overview(
                 });
             };
 
-            let render_notifs = |ui: &mut egui::Ui| {
+            let mut render_notifs = |ui: &mut egui::Ui| {
                 card_frame(tokens).show(ui, |ui| {
                     ui.label(
                         RichText::new(tr(lang, "Thông báo hệ thống", "System Notifications"))
