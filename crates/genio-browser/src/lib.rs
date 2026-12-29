@@ -243,8 +243,8 @@ impl ChromiumCdpBrowserAdapter {
         )
         .ok_or_else(|| GenioError::Capture {
             code: "NO_BROWSER_FOUND".to_string(),
-            user_message:
-                "Không tìm thấy trình duyệt được hỗ trợ để mở trang đăng nhập IOE.".to_string(),
+            user_message: "Không tìm thấy trình duyệt được hỗ trợ để mở trang đăng nhập IOE."
+                .to_string(),
             technical_detail: "no supported browser found for login window".to_string(),
         })?;
 
