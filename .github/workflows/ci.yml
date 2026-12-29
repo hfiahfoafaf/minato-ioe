@@ -13,7 +13,7 @@ jobs:
     name: Security & Repo Hygiene
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Ensure no legacy binaries or secrets are committed
         shell: pwsh
         run: |
@@ -34,7 +34,7 @@ jobs:
     needs: security-hygiene
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -42,7 +42,7 @@ jobs:
           components: rustfmt, clippy
 
       - name: Cache Cargo registry & build
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/bin/
@@ -104,7 +104,7 @@ jobs:
           Get-Content "SHA256SUMS.txt"
 
       - name: Upload release artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: MinatoIOE-Release-Windows-x64
           path: |
@@ -117,7 +117,7 @@ jobs:
     needs: security-hygiene
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -134,7 +134,7 @@ jobs:
           }
       - name: Upload rustfmt patch on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: rustfmt-patch
           path: rustfmt.patch
