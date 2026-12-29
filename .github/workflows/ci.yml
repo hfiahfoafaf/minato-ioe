@@ -1,10 +1,8 @@
-name: Minato IOE CI (Windows x64)
+name: Minato IOE CI (Windows x64 - Manual)
 
 on:
-  push:
-    branches: ["main", "master", "feat/**"]
-  pull_request:
-    branches: ["main", "master"]
+  # Linux-only CI (`linux-ci.yml`) runs automatically on push and pull_request.
+  # Windows build remains available on demand via Actions -> Run workflow.
   workflow_dispatch:
 
 env:

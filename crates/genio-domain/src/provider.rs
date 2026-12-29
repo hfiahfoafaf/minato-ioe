@@ -194,6 +194,13 @@ pub struct ExportedProviderProfile {
     pub profile: ProviderProfile,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InlineMediaAttachment {
+    pub label: String,
+    pub mime_type: String,
+    pub base64_data: String,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ProviderRequest {
     pub system_prompt: String,
@@ -202,6 +209,8 @@ pub struct ProviderRequest {
     pub expect_json: bool,
     #[serde(default)]
     pub response_schema_json: Option<String>,
+    #[serde(default)]
+    pub media_attachments: Vec<InlineMediaAttachment>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

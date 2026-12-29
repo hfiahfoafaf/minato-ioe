@@ -829,6 +829,7 @@ impl AppController {
         let repair_malformed = snap.config.analysis.repair_malformed_output;
         let popup_enabled = snap.config.capture.browser_popup_enabled;
         let exam_for_popup = exam.clone();
+        let target_exam_id = exam.id;
 
         tokio::spawn(async move {
             let _permit = ctrl.job_semaphore.acquire().await;
@@ -837,9 +838,18 @@ impl AppController {
                     mpsc::unbounded_channel::<Vec<genio_domain::ValidatedAnswerItem>>();
                 let mut live_state = build_popup_solving_state(&exam_for_popup, &profile.model);
                 let browser_ref = ctrl.browser.clone();
+                let state_ref = ctrl.state.clone();
                 let model_label = profile.model.clone();
                 let handle = tokio::spawn(async move {
                     while let Some(batch_items) = prx.recv().await {
+                        let still_current = state_ref
+                            .read()
+                            .ok()
+                            .and_then(|g| g.current_exam.as_ref().map(|e| e.id))
+                            == Some(target_exam_id);
+                        if !still_current {
+                            continue;
+                        }
                         let mut updated = false;
                         for v in batch_items {
                             if let Some(slot) = live_state.items.iter_mut().find(|i| {
@@ -909,13 +919,15 @@ impl AppController {
             }
 
             ctrl.job_cancels.lock().await.remove(&job_id);
+            let mut is_current_exam = true;
             if let Ok(mut g) = ctrl.state.write() {
                 g.active_jobs.retain(|j| j.job_id != job_id);
-                if let Ok(ref record) = res {
+                is_current_exam = g.current_exam.as_ref().map(|e| e.id) == Some(target_exam_id);
+                if is_current_exam && let Ok(ref record) = res {
                     g.current_result = Some(record.clone());
                 }
             }
-            if popup_enabled {
+            if popup_enabled && is_current_exam {
                 match &res {
                     Ok(record) => {
                         ctrl.browser.set_popup_state(Some(build_popup_ready_state(
@@ -925,17 +937,19 @@ impl AppController {
                     }
                     Err(e) => {
                         let d = e.details();
-                        ctrl.browser.set_popup_state(Some(BrowserPopupState {
-                            exam_key: exam_for_popup.id.to_string(),
-                            status: "error".to_string(),
-                            title: "Lỗi giải AI".to_string(),
-                            subtitle: d.user_message,
-                            shared_passage: exam_for_popup
-                                .shared_context_text()
-                                .unwrap_or_default(),
-                            progress_pct: 0,
-                            items: Vec::new(),
-                        }));
+                        if d.code != "CANCELLED" {
+                            ctrl.browser.set_popup_state(Some(BrowserPopupState {
+                                exam_key: exam_for_popup.id.to_string(),
+                                status: "error".to_string(),
+                                title: "Lỗi giải AI".to_string(),
+                                subtitle: d.user_message,
+                                shared_passage: exam_for_popup
+                                    .shared_context_text()
+                                    .unwrap_or_default(),
+                                progress_pct: 0,
+                                items: Vec::new(),
+                            }));
+                        }
                     }
                 }
             }
@@ -972,18 +986,20 @@ impl AppController {
                 }
                 Err(e) => {
                     let d = e.details();
-                    let _ = ctrl.events.send(AppEvent::JobFailed(JobFailureSummary {
-                        job_id,
-                        error_code: d.code,
-                        safe_message: d.user_message.clone(),
-                        action: d.action,
-                    }));
-                    ctrl.push_notification(
-                        NotificationLevel::Error,
-                        "Phân tích thất bại",
-                        &d.user_message,
-                        d.action,
-                    );
+                    if d.code != "CANCELLED" {
+                        let _ = ctrl.events.send(AppEvent::JobFailed(JobFailureSummary {
+                            job_id,
+                            error_code: d.code,
+                            safe_message: d.user_message.clone(),
+                            action: d.action,
+                        }));
+                        ctrl.push_notification(
+                            NotificationLevel::Error,
+                            "Phân tích thất bại",
+                            &d.user_message,
+                            d.action,
+                        );
+                    }
                 }
             }
         });
@@ -994,6 +1010,29 @@ impl AppController {
     pub async fn cancel_job(&self, job_id: Uuid) {
         if let Some(tok) = self.job_cancels.lock().await.get(&job_id) {
             tok.cancel();
+        }
+    }
+
+    async fn cancel_stale_jobs_for_new_exam(&self, new_payload_hash: &str) {
+        let stale_ids: Vec<Uuid> = {
+            let snap = self.snapshot();
+            let same_exam = snap
+                .current_exam
+                .as_ref()
+                .is_some_and(|e| e.payload_hash == new_payload_hash);
+            if same_exam {
+                Vec::new()
+            } else {
+                snap.active_jobs.iter().map(|j| j.job_id).collect()
+            }
+        };
+        if !stale_ids.is_empty() {
+            let guard = self.job_cancels.lock().await;
+            for id in stale_ids {
+                if let Some(tok) = guard.get(&id) {
+                    tok.cancel();
+                }
+            }
         }
     }
 
@@ -1312,7 +1351,7 @@ impl AppController {
                                     items: exam
                                         .questions
                                         .iter()
-                                        .map(|q| popup_item_from_question(q, None))
+                                        .map(|q| popup_item_from_question(q, exam.game_type, None))
                                         .collect(),
                                 }));
                             }
@@ -1334,6 +1373,8 @@ impl AppController {
                         } else {
                             None
                         };
+
+                        ctrl_pay.cancel_stale_jobs_for_new_exam(&payload_hash).await;
 
                         if let Ok(mut g) = ctrl_pay.state.write() {
                             g.current_exam = Some(exam.clone());
@@ -1587,9 +1628,15 @@ fn clean_question_description(q: &genio_domain::Question) -> String {
     let Some(ref desc) = q.description else {
         return String::new();
     };
+    if matches!(desc, genio_domain::ContentBlock::Media(_)) {
+        return String::new();
+    }
     let txt = desc.as_clean_text();
     let trimmed = txt.trim();
-    if trimmed.is_empty() || trimmed == q.prompt.as_clean_text().trim() {
+    if trimmed.is_empty()
+        || trimmed == q.prompt.as_clean_text().trim()
+        || matches!(trimmed, "[🔊 Audio]" | "[🖼 Image]" | "[🎬 Video]")
+    {
         String::new()
     } else {
         trimmed.to_string()
@@ -1598,19 +1645,34 @@ fn clean_question_description(q: &genio_domain::Question) -> String {
 
 fn popup_item_from_question(
     q: &genio_domain::Question,
+    game_type: Option<i64>,
     res: Option<&genio_domain::ValidatedAnswerItem>,
 ) -> BrowserPopupItem {
+    let prompt_clean = q.prompt.as_clean_text();
+    let prompt_display = if prompt_clean.trim().is_empty()
+        && q.detect_mode(game_type) == genio_domain::QuestionMode::SentenceSort
+        && !q.choices.is_empty()
+    {
+        q.choices
+            .iter()
+            .map(|c| c.content.as_clean_text())
+            .filter(|s| !s.trim().is_empty())
+            .collect::<Vec<_>>()
+            .join(" / ")
+    } else {
+        prompt_clean
+    };
     BrowserPopupItem {
         question_id: q.id.clone(),
         index: q.index + 1,
-        prompt: q.prompt.as_clean_text(),
+        prompt: prompt_display,
         answer: res
             .and_then(|it| it.suggested_answer_display.clone())
             .unwrap_or_default(),
         note: res.map(|it| it.explanation.clone()).unwrap_or_default(),
         warning: res.map(|it| it.warnings.join(" • ")).unwrap_or_default(),
         valid: res.is_some_and(|it| it.validation_status == genio_domain::ValidationStatus::Valid),
-        kind_label: q.ioe_type_label().to_string(),
+        kind_label: q.ioe_type_label_for(game_type).to_string(),
         description: clean_question_description(q),
         pairs: res
             .map(|it| {
@@ -1646,7 +1708,7 @@ fn build_popup_solving_state(exam: &ExamSnapshot, provider_hint: &str) -> Browse
         items: exam
             .questions
             .iter()
-            .map(|q| popup_item_from_question(q, None))
+            .map(|q| popup_item_from_question(q, exam.game_type, None))
             .collect(),
     }
 }
@@ -1658,6 +1720,7 @@ fn build_popup_ready_state(
     let q_map: HashMap<&str, &genio_domain::Question> = exam
         .map(|ex| ex.questions.iter().map(|q| (q.id.as_str(), q)).collect())
         .unwrap_or_default();
+    let game_type = exam.and_then(|e| e.game_type);
     let valid_n = res
         .items
         .iter()
@@ -1685,7 +1748,7 @@ fn build_popup_ready_state(
             .iter()
             .map(|it| {
                 if let Some(q) = q_map.get(it.question_id.as_str()) {
-                    let mut item = popup_item_from_question(q, Some(it));
+                    let mut item = popup_item_from_question(q, game_type, Some(it));
                     if item.answer.is_empty() && item.pairs.is_empty() {
                         item.answer = "[Chưa có đáp án]".to_string();
                     }

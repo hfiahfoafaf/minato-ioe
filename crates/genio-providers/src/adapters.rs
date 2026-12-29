@@ -308,6 +308,7 @@ impl StandardHttpProvider {
         let mut attempt = 0u32;
         let mut active_req = req.clone();
         let mut retried_without_schema = false;
+        let mut retried_without_media = false;
 
         loop {
             attempt += 1;
@@ -381,6 +382,19 @@ impl StandardHttpProvider {
                 return Ok((status.as_u16(), duration_ms, bytes));
             }
 
+            // If a Gemini gateway/model rejects `inlineData` attachments with HTTP 400,
+            // transparently retry once as text-only so solving still completes cleanly.
+            if status == StatusCode::BAD_REQUEST
+                && p.kind == ProviderKind::GeminiNative
+                && !active_req.media_attachments.is_empty()
+                && !retried_without_media
+            {
+                retried_without_media = true;
+                active_req.media_attachments.clear();
+                attempt = attempt.saturating_sub(1);
+                continue;
+            }
+
             // If a Gemini gateway/model rejects `responseSchema` with HTTP 400,
             // transparently retry once keeping `responseMimeType: application/json`.
             if status == StatusCode::BAD_REQUEST
@@ -435,7 +449,7 @@ impl AiProvider for StandardHttpProvider {
                 json_schema: true,
                 model_listing: false,
                 usage_reporting: true,
-                image_input: false,
+                image_input: true,
                 cancellation: true,
             },
             ProviderKind::OpenAiCompatible => ProviderCapabilities {
@@ -470,6 +484,7 @@ impl AiProvider for StandardHttpProvider {
             questions_json: "[]".to_string(),
             expect_json: false,
             response_schema_json: None,
+            media_attachments: Vec::new(),
         };
 
         let started = Instant::now();
@@ -558,13 +573,24 @@ fn build_provider_body(p: &ProviderProfile, req: &ProviderRequest) -> Result<Val
                     gen_cfg.insert("thinkingConfig".into(), json!({ "thinkingBudget": 0 }));
                 }
             }
+            let mut user_parts = Vec::with_capacity(1 + req.media_attachments.len() * 2);
+            user_parts.push(json!({ "text": req.user_prompt }));
+            for att in &req.media_attachments {
+                user_parts.push(json!({ "text": att.label }));
+                user_parts.push(json!({
+                    "inlineData": {
+                        "mimeType": att.mime_type,
+                        "data": att.base64_data
+                    }
+                }));
+            }
             Ok(json!({
                 "systemInstruction": {
                     "parts": [{ "text": req.system_prompt }]
                 },
                 "contents": [{
                     "role": "user",
-                    "parts": [{ "text": req.user_prompt }]
+                    "parts": user_parts
                 }],
                 "generationConfig": gen_cfg
             }))

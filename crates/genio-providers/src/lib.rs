@@ -1,4 +1,5 @@
 pub mod adapters;
+pub mod media;
 pub mod template;
 
 use std::sync::Arc;
@@ -14,6 +15,9 @@ use tokio_util::sync::CancellationToken;
 pub use adapters::{
     AiProvider, ResolvedProviderProfile, StandardHttpProvider, build_http_client,
     extract_provider_response, validate_header_pair, validate_profile,
+};
+pub use media::{
+    MediaFetchCache, encode_base64, fetch_batch_media_attachments, is_safe_public_media_url,
 };
 pub use template::{
     ALLOWED_PLACEHOLDERS, TemplateContext, extract_json_path, render_safe_json_template,
@@ -212,6 +216,7 @@ mod tests {
                     questions_json: "[]".into(),
                     expect_json: true,
                     response_schema_json: None,
+                    ..Default::default()
                 },
                 CancellationToken::new(),
                 tx.clone(),
@@ -242,6 +247,7 @@ mod tests {
                     questions_json: "[]".into(),
                     expect_json: false,
                     response_schema_json: None,
+                    ..Default::default()
                 },
                 CancellationToken::new(),
                 tx.clone(),
@@ -274,6 +280,7 @@ mod tests {
                     questions_json: "[]".into(),
                     expect_json: false,
                     response_schema_json: None,
+                    ..Default::default()
                 },
                 CancellationToken::new(),
                 tx,
@@ -327,6 +334,7 @@ mod tests {
                     questions_json: "[]".into(),
                     expect_json: false,
                     response_schema_json: None,
+                    ..Default::default()
                 },
                 CancellationToken::new(),
                 tx.clone(),
@@ -349,6 +357,7 @@ mod tests {
                     questions_json: "[]".into(),
                     expect_json: false,
                     response_schema_json: None,
+                    ..Default::default()
                 },
                 CancellationToken::new(),
                 tx,
@@ -454,6 +463,7 @@ mod tests {
             questions_json: "[]".into(),
             expect_json: false,
             response_schema_json: None,
+            ..Default::default()
         };
 
         // 400, 403, 404 do not retry
@@ -668,6 +678,7 @@ mod tests {
                     questions_json: "[]".into(),
                     expect_json: true,
                     response_schema_json: Some(r#"{"type":"OBJECT"}"#.into()),
+                    ..Default::default()
                 },
                 CancellationToken::new(),
                 tx,
@@ -677,5 +688,67 @@ mod tests {
         assert!(saw_schema_first.load(Ordering::SeqCst));
         assert!(res.text.contains("schema_version"));
         assert_eq!(res.usage.and_then(|u| u.total_tokens), Some(15));
+    }
+
+    #[tokio::test]
+    async fn gemini_sends_multimodal_inline_data_and_falls_back_on_http_400() {
+        let saw_inline_data = Arc::new(AtomicBool::new(false));
+        let saw_inline_clone = saw_inline_data.clone();
+        let base = spawn_mock_http(move |req, _| {
+            if req.contains("inlineData") && req.contains("audio/mpeg") {
+                saw_inline_clone.store(true, Ordering::SeqCst);
+                (
+                    400,
+                    String::new(),
+                    r#"{"error":{"message":"inlineData unsupported on gateway"}}"#.into(),
+                )
+            } else {
+                (
+                    200,
+                    String::new(),
+                    r#"{"candidates":[{"content":{"parts":[{"text":"{\"schema_version\":1,\"items\":[]}"}]}}]}"#.into(),
+                )
+            }
+        })
+        .await;
+
+        let secrets: Arc<dyn SecretStore> = Arc::new(InMemorySecretStore::new());
+        secrets.set("ref/m", SecretString::new("secret-m")).unwrap();
+        let router = ProviderRouter::new(3, 5).unwrap();
+        let (tx, _rx) = mpsc::channel(8);
+
+        let mut gem = ProviderProfile {
+            id: "g-mm".into(),
+            kind: ProviderKind::GeminiNative,
+            base_url: base,
+            allow_insecure_http: true,
+            secret_ref: Some("ref/m".into()),
+            ..Default::default()
+        };
+        gem.max_retries = 0;
+
+        let res = router
+            .generate(
+                &gem,
+                &secrets,
+                ProviderRequest {
+                    system_prompt: "sys".into(),
+                    user_prompt: "usr".into(),
+                    questions_json: "[]".into(),
+                    expect_json: true,
+                    response_schema_json: None,
+                    media_attachments: vec![genio_domain::InlineMediaAttachment {
+                        label: "Attached audio for question_id=1:".into(),
+                        mime_type: "audio/mpeg".into(),
+                        base64_data: encode_base64(b"ID3test"),
+                    }],
+                },
+                CancellationToken::new(),
+                tx,
+            )
+            .await
+            .unwrap();
+        assert!(saw_inline_data.load(Ordering::SeqCst));
+        assert!(res.text.contains("schema_version"));
     }
 }

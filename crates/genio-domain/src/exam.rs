@@ -203,11 +203,49 @@ pub fn clean_html_to_readable_text(raw: &str) -> String {
         .join("\n")
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum QuestionMode {
+    MultipleChoice,
+    TrueFalse,
+    FillInBlank,
+    SentenceSort,
+    MatchingPairs,
+    RemoveExtraLetter,
+    FixError,
+    OpenShortAnswer,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Choice {
     pub id: String,
     pub label: String,
     pub content: ContentBlock,
+}
+
+impl Choice {
+    pub fn safe_media_ref(&self) -> Option<&MediaReference> {
+        match &self.content {
+            ContentBlock::Media(m) if m.safe_scheme => Some(m),
+            ContentBlock::Composite(items) => items.iter().find_map(|b| match b {
+                ContentBlock::Media(m) if m.safe_scheme => Some(m),
+                _ => None,
+            }),
+            _ => None,
+        }
+    }
+
+    pub fn display_text(&self) -> String {
+        match &self.content {
+            ContentBlock::Media(m) if m.safe_scheme => match m.kind {
+                MediaKind::Image => format!("[🖼 Hình {}]", self.label),
+                MediaKind::Audio => format!("[🔊 Audio {}]", self.label),
+                MediaKind::Video => format!("[🎬 Video {}]", self.label),
+                MediaKind::Other => self.content.as_clean_text(),
+            },
+            _ => self.content.as_clean_text(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -244,37 +282,193 @@ impl Question {
             .map(|m| m.url.clone())
     }
 
+    pub fn has_multimodal_media(&self) -> bool {
+        self.media
+            .iter()
+            .any(|m| m.safe_scheme && matches!(m.kind, MediaKind::Audio | MediaKind::Image))
+            || self.choices.iter().any(|c| {
+                c.safe_media_ref()
+                    .is_some_and(|m| matches!(m.kind, MediaKind::Audio | MediaKind::Image))
+            })
+    }
+
+    /// Returns the character lengths of each contiguous blank run (`*+` or `_{2,}`) in the prompt.
+    pub fn blank_run_lengths(&self) -> Vec<usize> {
+        let text = self.prompt.as_clean_text();
+        let chars: Vec<char> = text.chars().collect();
+        let mut runs = Vec::new();
+        let mut i = 0;
+        while i < chars.len() {
+            if chars[i] == '*' {
+                let start = i;
+                while i < chars.len() && chars[i] == '*' {
+                    i += 1;
+                }
+                runs.push(i - start);
+            } else if chars[i] == '_' {
+                let start = i;
+                while i < chars.len() && chars[i] == '_' {
+                    i += 1;
+                }
+                if i - start >= 2 {
+                    runs.push(i - start);
+                }
+            } else {
+                i += 1;
+            }
+        }
+        runs
+    }
+
+    /// Classifies the semantic IOE question mode so prompting, validation, and UI badges
+    /// accurately handle every IOE game type (including `thi-thu` `type=5` word-tile sorting).
+    pub fn detect_mode(&self, game_type: Option<i64>) -> QuestionMode {
+        let kind_str = self.kind.as_deref().map(str::trim);
+
+        if kind_str == Some("7") || matches!(game_type, Some(2 | 6)) {
+            return QuestionMode::MatchingPairs;
+        }
+
+        if kind_str == Some("3") || game_type == Some(5) {
+            return QuestionMode::SentenceSort;
+        }
+
+        if kind_str == Some("5") && !self.choices.is_empty() {
+            if self.looks_like_word_tile_sort(game_type) {
+                return QuestionMode::SentenceSort;
+            }
+            return QuestionMode::MultipleChoice;
+        }
+
+        if game_type == Some(8) && self.choices.is_empty() {
+            return QuestionMode::RemoveExtraLetter;
+        }
+
+        if kind_str == Some("1") {
+            return QuestionMode::TrueFalse;
+        }
+
+        if kind_str == Some("2")
+            || (matches!(game_type, Some(3 | 4 | 7 | 12)) && self.choices.is_empty())
+        {
+            return QuestionMode::FillInBlank;
+        }
+
+        if matches!(kind_str, Some("4" | "5" | "6")) && self.choices.is_empty() {
+            return QuestionMode::FixError;
+        }
+
+        if kind_str == Some("10") || !self.choices.is_empty() {
+            return QuestionMode::MultipleChoice;
+        }
+
+        if !self.blank_run_lengths().is_empty() {
+            return QuestionMode::FillInBlank;
+        }
+
+        QuestionMode::OpenShortAnswer
+    }
+
+    fn looks_like_word_tile_sort(&self, game_type: Option<i64>) -> bool {
+        if game_type == Some(15) {
+            // In IOE `thi-thu` (gameId=15), `type === 5` always dispatches `onSortQuestion()`
+            // where `ans[]` are the shuffled word/phrase tiles.
+            return true;
+        }
+        let prompt_clean = self.prompt.as_clean_text();
+        let prompt_trim = prompt_clean.trim();
+        if prompt_trim.is_empty() {
+            return true;
+        }
+        let combined_lower = format!(
+            "{} {}",
+            prompt_trim,
+            self.description
+                .as_ref()
+                .map(ContentBlock::as_clean_text)
+                .unwrap_or_default()
+        )
+        .to_ascii_lowercase();
+        if [
+            "sắp xếp",
+            "sap xep",
+            "reorder",
+            "arrange",
+            "put the words",
+            "make a sentence",
+            "build a sentence",
+            "word order",
+        ]
+        .iter()
+        .any(|kw| combined_lower.contains(kw))
+        {
+            return true;
+        }
+        if self.choices.len() != 4 {
+            return true;
+        }
+        let has_punct_tile = self
+            .choices
+            .iter()
+            .any(|c| matches!(c.content.as_clean_text().trim(), "." | "?" | "!" | ","));
+        let starts_lower_count = self
+            .choices
+            .iter()
+            .filter(|c| {
+                c.content
+                    .as_clean_text()
+                    .trim()
+                    .chars()
+                    .next()
+                    .is_some_and(|ch| ch.is_ascii_lowercase())
+            })
+            .count();
+        has_punct_tile || (starts_lower_count >= 2 && starts_lower_count < self.choices.len())
+    }
+
     pub fn ioe_type_label(&self) -> &'static str {
+        self.ioe_type_label_for(None)
+    }
+
+    pub fn ioe_type_label_for(&self, game_type: Option<i64>) -> &'static str {
         let has_audio = self.first_safe_audio_url().is_some();
-        match self.kind.as_deref().map(str::trim) {
-            Some("1") => "Đúng / Sai",
-            Some("2") => {
+        match self.detect_mode(game_type) {
+            QuestionMode::TrueFalse => {
+                if has_audio {
+                    "Nghe Đúng / Sai"
+                } else {
+                    "Đúng / Sai"
+                }
+            }
+            QuestionMode::FillInBlank => {
                 if has_audio {
                     "Nghe điền từ"
                 } else {
                     "Điền từ"
                 }
             }
-            Some("3") => "Sắp xếp câu",
-            Some("4" | "5" | "6") => "Tìm / Sửa lỗi",
-            Some("7") => "Bài nối cặp",
-            Some("8" | "9") => {
-                if has_audio {
-                    "Nghe gõ từ"
-                } else {
-                    "Gõ từ"
-                }
-            }
-            Some("10") => {
+            QuestionMode::SentenceSort => "Sắp xếp câu",
+            QuestionMode::MatchingPairs => "Bài nối cặp",
+            QuestionMode::RemoveExtraLetter => "Bỏ chữ thừa",
+            QuestionMode::FixError => "Tìm / Sửa lỗi",
+            QuestionMode::MultipleChoice => {
                 if has_audio {
                     "Nghe chọn đáp án"
                 } else {
                     "Trắc nghiệm"
                 }
             }
-            _ if has_audio && self.choices.is_empty() => "Nghe hiểu",
-            _ if !self.choices.is_empty() => "Trắc nghiệm",
-            _ => "Tự luận ngắn",
+            QuestionMode::OpenShortAnswer => match self.kind.as_deref().map(str::trim) {
+                Some("8" | "9") => {
+                    if has_audio {
+                        "Nghe gõ từ"
+                    } else {
+                        "Gõ từ"
+                    }
+                }
+                _ if has_audio => "Nghe hiểu",
+                _ => "Tự luận ngắn",
+            },
         }
     }
 }

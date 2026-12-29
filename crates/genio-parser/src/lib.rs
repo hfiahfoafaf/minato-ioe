@@ -168,7 +168,12 @@ fn strip_tag_block(input: &str, tag: &str) -> String {
 
 pub fn validate_media_url(raw: &str) -> Option<MediaReference> {
     let trimmed = raw.trim();
-    let parsed = Url::parse(trimmed).ok()?;
+    let normalized = if trimmed.starts_with("//") {
+        format!("https:{trimmed}")
+    } else {
+        trimmed.to_string()
+    };
+    let parsed = Url::parse(&normalized).ok()?;
     let scheme = parsed.scheme().to_ascii_lowercase();
     let safe_scheme = matches!(scheme.as_str(), "http" | "https");
     let lower_path = parsed.path().to_ascii_lowercase();
@@ -176,6 +181,8 @@ pub fn validate_media_url(raw: &str) -> Option<MediaReference> {
         || lower_path.ends_with(".wav")
         || lower_path.ends_with(".ogg")
         || lower_path.ends_with(".m4a")
+        || lower_path.ends_with(".aac")
+        || lower_path.ends_with(".flac")
     {
         MediaKind::Audio
     } else if lower_path.ends_with(".png")
@@ -231,7 +238,10 @@ pub fn parse_json_bytes(
         });
     }
 
-    let root: Value = serde_json::from_slice(raw_bytes).map_err(|e| GenioError::Parse {
+    let clean_bytes = raw_bytes
+        .strip_prefix(&[0xEF, 0xBB, 0xBF])
+        .unwrap_or(raw_bytes);
+    let root: Value = serde_json::from_slice(clean_bytes).map_err(|e| GenioError::Parse {
         code: "INVALID_JSON".to_string(),
         user_message: "Dữ liệu không phải JSON hợp lệ.".to_string(),
         technical_detail: format!("serde_json parse error: {e}"),
@@ -668,7 +678,15 @@ fn parse_single_question(
                     _ => None,
                 })
                 .unwrap_or_else(|| label.clone());
-            let content = parse_content_node(ans_val, idx, &mut media, warnings);
+            // Parse choice content into its own media list so image/audio choices stay bound
+            // to their exact choice label (A/B/C/D) instead of polluting question-level media.
+            let mut choice_media = Vec::new();
+            let content = parse_content_node(ans_val, idx, &mut choice_media, warnings);
+            for cm in choice_media {
+                if !cm.safe_scheme && !media.iter().any(|existing| existing.url == cm.url) {
+                    media.push(cm);
+                }
+            }
             choices.push(Choice {
                 id: choice_id,
                 label,
@@ -864,6 +882,7 @@ fn classify_text_or_media(
     let lower = trimmed.to_ascii_lowercase();
     let looks_like_url = lower.starts_with("http://")
         || lower.starts_with("https://")
+        || lower.starts_with("//")
         || lower.starts_with("javascript:")
         || lower.starts_with("file:");
 
@@ -1256,5 +1275,79 @@ mod tests {
             rep_audio.snapshot.questions[0].ioe_type_label(),
             "Nghe chọn đáp án"
         );
+    }
+
+    #[test]
+    fn parses_thi_thu_sorting_type5_and_image_choices_without_polluting_question_media() {
+        let payload = br#"{
+            "IsSuccessed": true,
+            "data": {
+                "game": {
+                    "gameId": 15,
+                    "examKey": "THITHU-2026",
+                    "question": [
+                        {
+                            "id": 5001,
+                            "type": 5,
+                            "Description": { "type": 0, "content": "" },
+                            "content": { "type": 0, "content": "" },
+                            "ans": [
+                                { "Id": 1, "type": 0, "content": "school" },
+                                { "Id": 2, "type": 0, "content": "I" },
+                                { "Id": 3, "type": 0, "content": "to" },
+                                { "Id": 4, "type": 0, "content": "go" },
+                                { "Id": 5, "type": 0, "content": "." }
+                            ]
+                        },
+                        {
+                            "id": 5002,
+                            "type": 10,
+                            "Description": { "type": 2, "content": "//cdn.ioe.vn/listen/q2.mp3" },
+                            "content": { "type": 0, "content": "Listen and choose the right picture." },
+                            "ans": [
+                                { "Id": 10, "type": 1, "content": "https://cdn.ioe.vn/img/a.jpg" },
+                                { "Id": 11, "type": 1, "content": "https://cdn.ioe.vn/img/b.jpg" }
+                            ]
+                        }
+                    ]
+                }
+            }
+        }"#;
+        let mut with_bom = vec![0xEF, 0xBB, 0xBF];
+        with_bom.extend_from_slice(payload);
+
+        let rep = parse_json_bytes(
+            &with_bom,
+            CaptureSource::BrowserCdp,
+            Utc::now(),
+            ParserOptions::default(),
+        )
+        .unwrap();
+        assert_eq!(rep.snapshot.game_type, Some(15));
+
+        let q_sort = &rep.snapshot.questions[0];
+        assert_eq!(
+            q_sort.detect_mode(rep.snapshot.game_type),
+            genio_domain::QuestionMode::SentenceSort
+        );
+        assert_eq!(
+            q_sort.ioe_type_label_for(rep.snapshot.game_type),
+            "Sắp xếp câu"
+        );
+        assert_eq!(q_sort.choices.len(), 5);
+
+        let q_img = &rep.snapshot.questions[1];
+        assert_eq!(
+            q_img.first_safe_audio_url().as_deref(),
+            Some("https://cdn.ioe.vn/listen/q2.mp3")
+        );
+        // Choice images must NOT pollute question-level first_safe_image_url()
+        assert!(q_img.first_safe_image_url().is_none());
+        assert!(q_img.has_multimodal_media());
+        assert_eq!(
+            q_img.choices[0].safe_media_ref().map(|m| m.url.as_str()),
+            Some("https://cdn.ioe.vn/img/a.jpg")
+        );
+        assert_eq!(q_img.choices[1].display_text(), "[🖼 Hình B]");
     }
 }

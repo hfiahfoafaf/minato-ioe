@@ -147,7 +147,7 @@ pub fn render_results(
                                     &format!("#{}", q.index + 1),
                                     tokens.accent_primary,
                                 );
-                                type_badge(ui, q.ioe_type_label(), tokens);
+                                type_badge(ui, q.ioe_type_label_for(exam.game_type), tokens);
                                 rich_question_label(ui, tokens, &q.prompt.as_clean_text(), 13.5);
                             });
                             ui.add_space(4.0);
@@ -474,9 +474,23 @@ fn render_quick_board(
             ex.questions
                 .iter()
                 .map(|q| {
+                    let prompt = q.prompt.as_clean_text();
+                    let display_prompt = if prompt.trim().is_empty()
+                        && q.detect_mode(ex.game_type) == genio_domain::QuestionMode::SentenceSort
+                        && !q.choices.is_empty()
+                    {
+                        q.choices
+                            .iter()
+                            .map(|c| c.content.as_clean_text())
+                            .filter(|s| !s.trim().is_empty())
+                            .collect::<Vec<_>>()
+                            .join(" / ")
+                    } else {
+                        prompt
+                    };
                     (
                         q.id.as_str(),
-                        (q.prompt.as_clean_text(), q.ioe_type_label()),
+                        (display_prompt, q.ioe_type_label_for(ex.game_type)),
                     )
                 })
                 .collect()

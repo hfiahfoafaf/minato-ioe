@@ -721,7 +721,7 @@
   function setRichQuestionText(parent, rawText) {
     parent.textContent = "";
     const text = String(rawText || "");
-    const parts = text.split(/(【[^】]+】|_{3,}|\*)/g);
+    const parts = text.split(/(【[^】]+】|_{3,}|\*+)/g);
     for (const part of parts) {
       if (!part) continue;
       if (part.startsWith("【") && part.endsWith("】") && part.length > 2) {
@@ -729,7 +729,7 @@
         ul.className = "g-ul";
         ul.textContent = part.slice(1, -1);
         parent.appendChild(ul);
-      } else if (part === "*" || /^_{3,}$/.test(part)) {
+      } else if (/^\*+$/.test(part) || /^_{3,}$/.test(part)) {
         const bl = document.createElement("span");
         bl.className = "g-blank";
         bl.textContent = "___";

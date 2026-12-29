@@ -228,7 +228,12 @@ pub fn render_questions(
                     .to_ascii_lowercase()
                     .contains(&needle)
                 || q.id.to_ascii_lowercase().contains(&needle)
-                || q.ioe_type_label().to_ascii_lowercase().contains(&needle)
+                || q.ioe_type_label_for(exam.game_type)
+                    .to_ascii_lowercase()
+                    .contains(&needle)
+                || q.choices
+                    .iter()
+                    .any(|c| c.display_text().to_ascii_lowercase().contains(&needle))
         })
         .map(|(i, _)| i)
         .collect();
@@ -294,7 +299,21 @@ pub fn render_questions(
                         let q = &exam.questions[i];
                         let selected = i == local.selected_question_idx;
                         let text = q.prompt.as_clean_text();
-                        let short: String = text.chars().take(68).collect();
+                        let preview_text = if text.trim().is_empty()
+                            && q.detect_mode(exam.game_type)
+                                == genio_domain::QuestionMode::SentenceSort
+                            && !q.choices.is_empty()
+                        {
+                            q.choices
+                                .iter()
+                                .map(|c| c.content.as_clean_text())
+                                .filter(|s| !s.trim().is_empty())
+                                .collect::<Vec<_>>()
+                                .join(" / ")
+                        } else {
+                            text
+                        };
+                        let short: String = preview_text.chars().take(68).collect();
                         let border = if selected {
                             tokens.accent_primary
                         } else {
@@ -319,7 +338,7 @@ pub fn render_questions(
                                             tokens.text_secondary
                                         },
                                     );
-                                    type_badge(ui, q.ioe_type_label(), tokens);
+                                    type_badge(ui, q.ioe_type_label_for(exam.game_type), tokens);
                                 });
                                 ui.add_space(3.0);
                                 ui.label(RichText::new(short).small().color(if selected {
@@ -351,7 +370,7 @@ pub fn render_questions(
                             &format!("{} #{}", tr(lang, "Câu", "Q"), q.index + 1),
                             tokens.accent_primary,
                         );
-                        type_badge(ui, q.ioe_type_label(), tokens);
+                        type_badge(ui, q.ioe_type_label_for(exam.game_type), tokens);
                         ui.label(
                             RichText::new(format!("ID: {}", q.id))
                                 .monospace()
@@ -414,21 +433,24 @@ pub fn render_questions(
                     }
 
                     if !q.choices.is_empty() {
+                        let choices_heading = match q.detect_mode(exam.game_type) {
+                            genio_domain::QuestionMode::SentenceSort => {
+                                tr(lang, "Thẻ từ cần sắp xếp", "Word tiles to arrange")
+                            }
+                            genio_domain::QuestionMode::MatchingPairs => {
+                                tr(lang, "Các mục ghép cặp", "Matching items")
+                            }
+                            _ => tr(lang, "Các phương án lựa chọn", "Choices"),
+                        };
                         ui.label(
-                            RichText::new(tr(lang, "Các phương án lựa chọn", "Choices"))
+                            RichText::new(choices_heading)
                                 .small()
                                 .strong()
                                 .color(tokens.text_secondary),
                         );
                         ui.add_space(5.0);
                         for c in &q.choices {
-                            choice_option_row(
-                                ui,
-                                tokens,
-                                &c.label,
-                                &c.content.as_clean_text(),
-                                false,
-                            );
+                            choice_option_row(ui, tokens, &c.label, &c.display_text(), false);
                             ui.add_space(5.0);
                         }
                     }

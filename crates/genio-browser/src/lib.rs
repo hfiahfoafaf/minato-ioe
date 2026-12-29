@@ -340,15 +340,35 @@ pub fn is_target_response_url(url_str: &str, allowed_domains: &[String]) -> bool
         || path_lower.contains("checkanswer")
         || path_lower.contains("sendanswer")
         || path_lower.contains("finishgame")
+        || path_lower.contains("endgame")
         || path_lower.contains("saveresult")
         || path_lower.contains("submit")
         || path_lower.contains("heartbeat")
         || path_lower.contains("analytics")
         || path_lower.contains("tracking")
+        || path_lower.contains("/user-service/")
+        || path_lower.contains("setinfo")
+        || path_lower.contains("login")
+        || path_lower.contains("logout")
+        || path_lower.contains("authen")
+        || path_lower.contains("refreshtoken")
+        || path_lower.contains("ranking")
+        || path_lower.contains("leaderboard")
+        || path_lower.contains("checkin")
+        || path_lower.contains("notification")
     {
         return false;
     }
-    path_lower.contains("getinfo")
+    if [
+        ".js", ".css", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".ico", ".mp3", ".wav",
+        ".ogg", ".m4a", ".mp4", ".webm", ".woff", ".woff2", ".ttf", ".wasm", ".map",
+    ]
+    .iter()
+    .any(|ext| path_lower.ends_with(ext))
+    {
+        return false;
+    }
+    if path_lower.contains("getinfo")
         || path_lower.contains("getexamthithuinfo")
         || path_lower.contains("getthithuinfo")
         || path_lower.contains("getexam")
@@ -369,6 +389,21 @@ pub fn is_target_response_url(url_str: &str, allowed_domains: &[String]) -> bool
         || path_lower.contains("loadgame")
         || path_lower.contains("getpractice")
         || path_lower.contains("getmock")
+        || path_lower.contains("examdata")
+        || path_lower.contains("getgame")
+        || path_lower.contains("playgame")
+        || path_lower.contains("playexam")
+    {
+        return true;
+    }
+    // Future-proof fallback: capture any non-excluded API response under IOE backend routes
+    // (non-exam JSON responses are silently ignored by the application parser).
+    (path_lower.contains("/ioe-service/")
+        || path_lower.contains("/gameapi/")
+        || path_lower.contains("/demogame/")
+        || path_lower.contains("/thithu/"))
+        && !path_lower.ends_with("config.json")
+        && !path_lower.contains("gameconfig")
 }
 
 fn should_capture_response(params: &Value, allowed_domains: &[String]) -> Option<(String, String)> {
@@ -395,11 +430,23 @@ fn should_capture_response(params: &Value, allowed_domains: &[String]) -> Option
         return None;
     }
 
-    let mime = response
+    let mut mime = response
         .get("mimeType")
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_ascii_lowercase();
+    if mime.is_empty()
+        && let Some(headers) = response.get("headers").and_then(Value::as_object)
+    {
+        for (k, v) in headers {
+            if k.eq_ignore_ascii_case("content-type")
+                && let Some(ct) = v.as_str()
+            {
+                mime = ct.to_ascii_lowercase();
+                break;
+            }
+        }
+    }
     if !mime.is_empty()
         && !mime.contains("json")
         && !mime.contains("text")
@@ -1422,6 +1469,22 @@ mod tests {
         ));
         assert!(is_target_response_url(
             "https://api-edu.go.vn/ioe-service/v2/round/getround",
+            &allowed
+        ));
+        assert!(is_target_response_url(
+            "https://api-edu.go.vn/ioe-service/v2/thithu/getinfo",
+            &allowed
+        ));
+        assert!(is_target_response_url(
+            "https://api-edu.go.vn/ioe-service/v4/future-game/fetch",
+            &allowed
+        ));
+        assert!(!is_target_response_url(
+            "https://api-edu.go.vn/ioe-service/v2/thithu/endgame",
+            &allowed
+        ));
+        assert!(!is_target_response_url(
+            "https://api-edu.go.vn/user-service/v2/getinfo",
             &allowed
         ));
         assert!(!is_target_response_url(
