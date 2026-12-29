@@ -1490,6 +1490,37 @@ impl AppController {
             .send(AppEvent::CaptureStateChanged(CaptureState::Stopped));
     }
 
+    pub async fn open_browser_login_window(&self) -> Result<String, GenioError> {
+        self.stop_browser_capture().await;
+        let snap = self.snapshot();
+        let cfg = CaptureConfig {
+            browser_preference: snap.config.capture.browser.clone(),
+            custom_browser_path: snap
+                .config
+                .capture
+                .custom_browser_path
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(PathBuf::from),
+            profile_dir: self.paths.browser_profile_dir.clone(),
+            target_url: snap.config.capture.target_url.clone(),
+            allowed_domains: snap.config.capture.allowed_domains.clone(),
+            max_payload_bytes: snap.config.capture.max_payload_mb.max(1) * 1024 * 1024,
+            popup_enabled: false,
+        };
+        let browser_name = self.browser.open_login_window(cfg).await?;
+        self.push_notification(
+            NotificationLevel::Info,
+            "Đăng nhập IOE / Google",
+            &format!(
+                "Đã mở {browser_name} ở chế độ thường (profile riêng). Hãy đăng nhập Google/IOE, đóng cửa sổ đó rồi bấm Bắt đầu lắng nghe."
+            ),
+            ErrorAction::OpenCapture,
+        );
+        Ok(browser_name)
+    }
+
     pub async fn shutdown(&self) {
         if let Ok(mut g) = self.state.write() {
             g.lifecycle = AppLifecycleState::ShuttingDown;

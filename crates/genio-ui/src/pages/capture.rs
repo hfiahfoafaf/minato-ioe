@@ -335,6 +335,38 @@ pub fn render_capture(
                                     }
                                 });
                             }
+                            if ui
+                                .add_enabled(
+                                    has_browser,
+                                    styled_button(
+                                        tr(
+                                            lang,
+                                            "Đăng nhập Google / IOE (1 lần)",
+                                            "Sign in Google / IOE (once)",
+                                        ),
+                                        ButtonVariant::Secondary,
+                                        tokens,
+                                    ),
+                                )
+                                .on_hover_text(tr(
+                                    lang,
+                                    "Mở trình duyệt profile riêng ở chế độ thường (không gắn remote debug) để đăng nhập Google mượt mà, sau đó đóng cửa sổ này và bấm Bắt đầu lắng nghe.",
+                                    "Open the dedicated profile without remote debugging so Google Sign-In works cleanly and stays saved.",
+                                ))
+                                .clicked()
+                            {
+                                let c = ctrl.clone();
+                                rt.spawn(async move {
+                                    if let Err(e) = c.open_browser_login_window().await {
+                                        c.push_notification(
+                                            genio_domain::NotificationLevel::Error,
+                                            "Browser Login",
+                                            &e.details().user_message,
+                                            ErrorAction::OpenCapture,
+                                        );
+                                    }
+                                });
+                            }
                         } else if ui
                             .add(styled_button(
                                 tr(lang, "Dừng lắng nghe", "Stop Capture"),

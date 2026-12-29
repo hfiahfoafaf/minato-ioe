@@ -229,6 +229,63 @@ impl ChromiumCdpBrowserAdapter {
             browser_name: candidate.display_name,
         })
     }
+
+    /// Launches the selected browser on Minato IOE's dedicated profile in normal mode
+    /// (without remote debugging flags) so one-time Google/GoID sign-in completes cleanly
+    /// and remains saved for future capture sessions.
+    pub async fn open_login_window(&self, config: CaptureConfig) -> Result<String, GenioError> {
+        self.stop_all().await;
+        let candidates = discover_installed_browsers();
+        let candidate = select_candidate(
+            &candidates,
+            &config.browser_preference,
+            config.custom_browser_path.as_deref(),
+        )
+        .ok_or_else(|| GenioError::Capture {
+            code: "NO_BROWSER_FOUND".to_string(),
+            user_message:
+                "Không tìm thấy trình duyệt được hỗ trợ để mở trang đăng nhập IOE.".to_string(),
+            technical_detail: "no supported browser found for login window".to_string(),
+        })?;
+
+        let mut cmd = Command::new(&candidate.executable_path);
+        match candidate.protocol {
+            BrowserProtocol::FirefoxBiDi => {
+                let ff_profile = bidi::firefox_profile_dir(&config.profile_dir);
+                std::fs::create_dir_all(&ff_profile).map_err(|e| GenioError::Capture {
+                    code: "PROFILE_DIR_FAILED".to_string(),
+                    user_message: "Không thể tạo thư mục profile riêng cho Firefox.".to_string(),
+                    technical_detail: e.to_string(),
+                })?;
+                let _ = set_private_dir_permissions(&ff_profile);
+                cmd.arg("--no-remote")
+                    .arg("--profile")
+                    .arg(&ff_profile)
+                    .arg(&config.target_url);
+            }
+            BrowserProtocol::ChromiumCdp => {
+                std::fs::create_dir_all(&config.profile_dir).map_err(|e| GenioError::Capture {
+                    code: "PROFILE_DIR_FAILED".to_string(),
+                    user_message: "Không thể tạo thư mục profile riêng cho trình duyệt."
+                        .to_string(),
+                    technical_detail: e.to_string(),
+                })?;
+                let _ = set_private_dir_permissions(&config.profile_dir);
+                cmd.arg(format!("--user-data-dir={}", config.profile_dir.display()))
+                    .arg("--no-first-run")
+                    .arg("--no-default-browser-check")
+                    .arg(&config.target_url);
+            }
+        }
+
+        cmd.spawn().map_err(|e| GenioError::Capture {
+            code: "BROWSER_SPAWN_FAILED".to_string(),
+            user_message: format!("Không thể mở {} để đăng nhập.", candidate.display_name),
+            technical_detail: e.to_string(),
+        })?;
+
+        Ok(candidate.display_name)
+    }
 }
 
 /// Strips query parameters and fragments from URLs before logging or storing metadata
