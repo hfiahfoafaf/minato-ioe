@@ -713,7 +713,7 @@ fn normalize_match_text(s: &str) -> String {
     collapsed
         .trim_end_matches(['.', '!', '?', ';', ','])
         .trim()
-        .to_ascii_lowercase()
+        .to_lowercase()
 }
 
 fn extract_leading_choice_label(raw: &str) -> Option<(String, String)> {

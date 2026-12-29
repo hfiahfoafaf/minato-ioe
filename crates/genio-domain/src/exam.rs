@@ -388,7 +388,7 @@ impl Question {
                 .map(ContentBlock::as_clean_text)
                 .unwrap_or_default()
         )
-        .to_ascii_lowercase();
+        .to_lowercase();
         if [
             "sắp xếp",
             "sap xep",
