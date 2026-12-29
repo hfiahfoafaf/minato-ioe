@@ -850,6 +850,7 @@ impl AppController {
                                     .clone()
                                     .unwrap_or_else(|| "[Chưa có đáp án]".to_string());
                                 slot.note = v.explanation.clone();
+                                slot.warning = v.warnings.join(" • ");
                                 slot.valid =
                                     v.validation_status == genio_domain::ValidationStatus::Valid;
                                 slot.pairs = v
@@ -929,6 +930,9 @@ impl AppController {
                             status: "error".to_string(),
                             title: "Lỗi giải AI".to_string(),
                             subtitle: d.user_message,
+                            shared_passage: exam_for_popup
+                                .shared_context_text()
+                                .unwrap_or_default(),
                             progress_pct: 0,
                             items: Vec::new(),
                         }));
@@ -1303,6 +1307,9 @@ impl AppController {
                                     subtitle:
                                         "Đã bắt đề nhưng chưa cấu hình AI key trong Minato IOE."
                                             .to_string(),
+                                    shared_passage: exam
+                                        .shared_context_text()
+                                        .unwrap_or_default(),
                                     progress_pct: 0,
                                     items: exam
                                         .questions
@@ -1603,6 +1610,9 @@ fn popup_item_from_question(
             .and_then(|it| it.suggested_answer_display.clone())
             .unwrap_or_default(),
         note: res.map(|it| it.explanation.clone()).unwrap_or_default(),
+        warning: res
+            .map(|it| it.warnings.join(" • "))
+            .unwrap_or_default(),
         valid: res.is_some_and(|it| it.validation_status == genio_domain::ValidationStatus::Valid),
         kind_label: q.ioe_type_label().to_string(),
         description: clean_question_description(q),
@@ -1635,6 +1645,7 @@ fn build_popup_solving_state(exam: &ExamSnapshot, provider_hint: &str) -> Browse
             exam.questions.len(),
             provider_hint
         ),
+        shared_passage: exam.shared_context_text().unwrap_or_default(),
         progress_pct: 5,
         items: exam
             .questions
@@ -1669,6 +1680,9 @@ fn build_popup_ready_state(
             res.duration_ms,
             res.model
         ),
+        shared_passage: exam
+            .and_then(ExamSnapshot::shared_context_text)
+            .unwrap_or_default(),
         progress_pct: 100,
         items: res
             .items
@@ -1690,6 +1704,7 @@ fn build_popup_ready_state(
                             .clone()
                             .unwrap_or_else(|| "[Chưa có đáp án]".to_string()),
                         note: it.explanation.clone(),
+                        warning: it.warnings.join(" • "),
                         valid: it.validation_status == genio_domain::ValidationStatus::Valid,
                         kind_label: if !it.pairs.is_empty() {
                             "Bài nối cặp".to_string()
@@ -1738,12 +1753,24 @@ fn is_non_exam_json(raw_bytes: &[u8]) -> bool {
     let Some(obj) = val.as_object() else {
         return false;
     };
+    if obj.contains_key("question")
+        || obj.contains_key("Question")
+        || obj.contains_key("listQuestion")
+        || obj.contains_key("list_question")
+        || obj.contains_key("questions")
+    {
+        return false;
+    }
     let Some(data) = obj.get("data").and_then(serde_json::Value::as_object) else {
         return obj.contains_key("code") && obj.contains_key("message");
     };
     data.get("game").is_none()
+        && data.get("exam").is_none()
+        && data.get("info").is_none()
         && data.get("question").is_none()
+        && data.get("Question").is_none()
         && data.get("listQuestion").is_none()
+        && data.get("list_question").is_none()
         && data.get("questions").is_none()
 }
 
@@ -1888,6 +1915,22 @@ fn load_or_init_config(path: &Path, logs: &RedactedLogStore) -> Result<AppConfig
                         "Config",
                         None,
                         "Migrated config v5->v6: transitioned start_with_windows -> start_on_login",
+                    );
+                }
+                if cfg.config_version < 7 {
+                    cfg.analysis.repair_malformed_output = true;
+                    for p in &mut cfg.providers {
+                        if p.kind == genio_domain::ProviderKind::GeminiNative
+                            && p.max_output_tokens.is_some_and(|t| t < 8192)
+                        {
+                            p.max_output_tokens = Some(8192);
+                        }
+                    }
+                    logs.push(
+                        LogLevel::Info,
+                        "Config",
+                        None,
+                        "Migrated config v6->v7: enabled JSON auto-repair and 8192 max_output_tokens for Gemini",
                     );
                 }
                 cfg.config_version = CURRENT_CONFIG_VERSION;

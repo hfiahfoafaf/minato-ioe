@@ -1,5 +1,7 @@
 use chrono::{DateTime, Utc};
+use serde::de::{self, Deserializer, SeqAccess, Visitor};
 use serde::{Deserialize, Serialize};
+use std::fmt;
 use uuid::Uuid;
 
 use crate::config::AnalysisMode;
@@ -79,21 +81,219 @@ pub fn parse_matching_pairs(text: &str) -> Vec<MatchingPair> {
     pairs
 }
 
+fn default_schema_version() -> u32 {
+    1
+}
+
+fn deserialize_string_or_number<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    struct StringOrNumberVisitor;
+
+    impl<'de> Visitor<'de> for StringOrNumberVisitor {
+        type Value = String;
+
+        fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+            formatter.write_str("a string or number")
+        }
+
+        fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
+            Ok(v.to_string())
+        }
+
+        fn visit_string<E: de::Error>(self, v: String) -> Result<Self::Value, E> {
+            Ok(v)
+        }
+
+        fn visit_i64<E: de::Error>(self, v: i64) -> Result<Self::Value, E> {
+            Ok(v.to_string())
+        }
+
+        fn visit_u64<E: de::Error>(self, v: u64) -> Result<Self::Value, E> {
+            Ok(v.to_string())
+        }
+
+        fn visit_f64<E: de::Error>(self, v: f64) -> Result<Self::Value, E> {
+            if v.fract() == 0.0 {
+                Ok((v as i64).to_string())
+            } else {
+                Ok(v.to_string())
+            }
+        }
+    }
+
+    deserializer.deserialize_any(StringOrNumberVisitor)
+}
+
+fn deserialize_opt_string_lenient<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    struct OptLenientVisitor;
+
+    impl<'de> Visitor<'de> for OptLenientVisitor {
+        type Value = Option<String>;
+
+        fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+            formatter.write_str("null, string, number, bool, or string sequence")
+        }
+
+        fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
+            Ok(Some(v.to_string()))
+        }
+
+        fn visit_string<E: de::Error>(self, v: String) -> Result<Self::Value, E> {
+            Ok(Some(v))
+        }
+
+        fn visit_bool<E: de::Error>(self, v: bool) -> Result<Self::Value, E> {
+            Ok(Some(if v { "True" } else { "False" }.to_string()))
+        }
+
+        fn visit_i64<E: de::Error>(self, v: i64) -> Result<Self::Value, E> {
+            Ok(Some(v.to_string()))
+        }
+
+        fn visit_u64<E: de::Error>(self, v: u64) -> Result<Self::Value, E> {
+            Ok(Some(v.to_string()))
+        }
+
+        fn visit_f64<E: de::Error>(self, v: f64) -> Result<Self::Value, E> {
+            if v.fract() == 0.0 {
+                Ok(Some((v as i64).to_string()))
+            } else {
+                Ok(Some(v.to_string()))
+            }
+        }
+
+        fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+            let mut parts = Vec::new();
+            while let Some(elem) = seq.next_element::<String>()? {
+                if !elem.trim().is_empty() {
+                    parts.push(elem);
+                }
+            }
+            if parts.is_empty() {
+                Ok(None)
+            } else {
+                Ok(Some(parts.join(", ")))
+            }
+        }
+    }
+
+    deserializer.deserialize_any(OptLenientVisitor)
+}
+
+fn deserialize_null_or_pairs<'de, D>(deserializer: D) -> Result<Vec<MatchingPair>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Ok(Option::<Vec<MatchingPair>>::deserialize(deserializer)?.unwrap_or_default())
+}
+
+fn deserialize_null_string_or_vec<'de, D>(deserializer: D) -> Result<Vec<String>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    struct StringOrVecVisitor;
+
+    impl<'de> Visitor<'de> for StringOrVecVisitor {
+        type Value = Vec<String>;
+
+        fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+            formatter.write_str("null, string, or array of strings")
+        }
+
+        fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+            Ok(Vec::new())
+        }
+
+        fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+            Ok(Vec::new())
+        }
+
+        fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
+            let trimmed = v.trim();
+            if trimmed.is_empty() {
+                Ok(Vec::new())
+            } else {
+                Ok(vec![trimmed.to_string()])
+            }
+        }
+
+        fn visit_string<E: de::Error>(self, v: String) -> Result<Self::Value, E> {
+            let trimmed = v.trim();
+            if trimmed.is_empty() {
+                Ok(Vec::new())
+            } else {
+                Ok(vec![trimmed.to_string()])
+            }
+        }
+
+        fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+            let mut out = Vec::new();
+            while let Some(elem) = seq.next_element::<Option<String>>()? {
+                if let Some(s) = elem
+                    && !s.trim().is_empty()
+                {
+                    out.push(s.trim().to_string());
+                }
+            }
+            Ok(out)
+        }
+    }
+
+    deserializer.deserialize_any(StringOrVecVisitor)
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RawAnswerItem {
+    #[serde(
+        alias = "id",
+        alias = "qid",
+        alias = "questionId",
+        deserialize_with = "deserialize_string_or_number"
+    )]
     pub question_id: String,
+    #[serde(
+        default,
+        alias = "answer",
+        alias = "ans",
+        alias = "correct_answer",
+        alias = "selected_answer",
+        deserialize_with = "deserialize_opt_string_lenient"
+    )]
     pub suggested_answer: Option<String>,
+    #[serde(
+        default,
+        alias = "reason",
+        alias = "note",
+        alias = "rationale",
+        deserialize_with = "deserialize_opt_string_lenient"
+    )]
     pub explanation: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_opt_string_lenient")]
     pub status: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_or_pairs")]
     pub pairs: Vec<MatchingPair>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_string_or_vec")]
     pub warnings: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ParsedAnswerSet {
+    #[serde(default = "default_schema_version")]
     pub schema_version: u32,
+    #[serde(alias = "answers", alias = "results", alias = "questions")]
     pub items: Vec<RawAnswerItem>,
 }
 

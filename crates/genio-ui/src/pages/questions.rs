@@ -163,6 +163,29 @@ pub fn render_questions(
     });
 
     ui.add_space(SPACE_MD);
+    if let Some(shared_passage) = exam.shared_context_text() {
+        card_frame(tokens).show(ui, |ui| {
+            egui::CollapsingHeader::new(
+                RichText::new(tr(
+                    lang,
+                    "Bài đọc / Ngữ cảnh chung (áp dụng cho toàn bộ bài thi)",
+                    "Shared Reading Passage / Context (applies to all questions)",
+                ))
+                .strong()
+                .color(tokens.accent_primary),
+            )
+            .default_open(false)
+            .show(ui, |ui| {
+                ScrollArea::vertical()
+                    .id_salt("shared_passage_scroll")
+                    .max_height(150.0)
+                    .show(ui, |ui| {
+                        ui.label(RichText::new(shared_passage).color(tokens.text_primary));
+                    });
+            });
+        });
+        ui.add_space(SPACE_SM);
+    }
     if exam.questions.is_empty() {
         return;
     }

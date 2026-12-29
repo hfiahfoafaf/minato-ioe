@@ -215,11 +215,25 @@ fn should_capture_bidi_response(
         return None;
     }
 
-    let mime = response
+    let mut mime = response
         .get("mimeType")
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_ascii_lowercase();
+    if mime.is_empty()
+        && let Some(headers) = response.get("headers").and_then(Value::as_array)
+    {
+        for h in headers {
+            if h.get("name")
+                .and_then(Value::as_str)
+                .is_some_and(|n| n.eq_ignore_ascii_case("content-type"))
+                && let Some(v) = h.pointer("/value/value").and_then(Value::as_str)
+            {
+                mime = v.to_ascii_lowercase();
+                break;
+            }
+        }
+    }
     if !mime.is_empty()
         && !mime.contains("json")
         && !mime.contains("text")
@@ -403,6 +417,8 @@ where
             "events": [
                 "network.responseCompleted",
                 "browsingContext.domContentLoaded",
+                "browsingContext.load",
+                "browsingContext.fragmentNavigated",
                 "browsingContext.contextCreated",
                 "browsingContext.contextDestroyed"
             ]
@@ -539,15 +555,19 @@ where
                         contexts.remove(ctx_id);
                     }
                 }
-                "browsingContext.domContentLoaded" => {
+                "browsingContext.domContentLoaded"
+                | "browsingContext.load"
+                | "browsingContext.fragmentNavigated" => {
                     if let Some(ctx_id) = params.get("context").and_then(Value::as_str)
                         && let Some(url) = params.get("url").and_then(Value::as_str)
                     {
                         let allowed_page = is_allowed_page_url(url, &config.allowed_domains);
-                        if contexts.contains_key(ctx_id) || allowed_page {
+                        if contexts.contains_key(ctx_id) {
+                            contexts.insert(ctx_id.to_string(), url.to_string());
+                        } else if allowed_page && params.get("parent").is_none_or(Value::is_null) {
                             contexts.insert(ctx_id.to_string(), url.to_string());
                         }
-                        if config.popup_enabled && allowed_page {
+                        if config.popup_enabled && allowed_page && contexts.contains_key(ctx_id) {
                             let state_opt = popup_rx.borrow().clone();
                             if state_opt.is_some() {
                                 let expr = build_popup_eval_expr(state_opt.as_ref());
@@ -582,6 +602,24 @@ where
                             send_bidi_cmd(&mut ws, &mut next_cmd_id, "network.getData", get_params)
                                 .await;
                         pending_bodies.insert(cmd_id, clean_url);
+                    } else if let Some(ref cid) = collector_id
+                        && let Some(req_id) = params
+                            .pointer("/request/request")
+                            .and_then(Value::as_str)
+                    {
+                        // Release non-target responses immediately so Firefox's collector buffer
+                        // never fills up across long multi-round IOE sessions.
+                        let _ = send_bidi_cmd(
+                            &mut ws,
+                            &mut next_cmd_id,
+                            "network.disownData",
+                            json!({
+                                "dataType": "response",
+                                "collector": cid,
+                                "request": req_id
+                            }),
+                        )
+                        .await;
                     }
                 }
                 _ => {}
@@ -784,7 +822,10 @@ mod tests {
                             ))
                             .await;
                     }
-                    "session.subscribe" | "script.addPreloadScript" | "script.evaluate" => {
+                    "session.subscribe"
+                    | "script.addPreloadScript"
+                    | "script.evaluate"
+                    | "network.disownData" => {
                         let _ = ws
                             .send(Message::Text(
                                 json!({ "type": "success", "id": id, "result": {} })
@@ -959,6 +1000,7 @@ mod tests {
             status: "ready".into(),
             title: "Firefox Exam".into(),
             subtitle: "1/1 hợp lệ".into(),
+            shared_passage: String::new(),
             progress_pct: 100,
             items: vec![BrowserPopupItem {
                 question_id: "q-1".into(),
@@ -978,6 +1020,7 @@ mod tests {
 
         let mut saw_preload = false;
         let mut saw_popup_answer = false;
+        let mut saw_disown_non_target = false;
         let mut saw_session_end = false;
         while let Ok(cmd) = seen_rx.try_recv() {
             if cmd.contains("script.addPreloadScript") {
@@ -986,12 +1029,16 @@ mod tests {
             if cmd.contains("script.evaluate") && cmd.contains("A. world") {
                 saw_popup_answer = true;
             }
+            if cmd.contains("network.disownData") && cmd.contains("req-opt") {
+                saw_disown_non_target = true;
+            }
             if cmd.contains("session.end") {
                 saw_session_end = true;
             }
         }
         assert!(saw_preload);
         assert!(saw_popup_answer);
+        assert!(saw_disown_non_target);
         assert!(saw_session_end);
     }
 }

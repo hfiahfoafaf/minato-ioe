@@ -11,7 +11,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use tokio::sync::{mpsc, oneshot};
 use uuid::Uuid;
 
-const CURRENT_SCHEMA_VERSION: i64 = 1;
+const CURRENT_SCHEMA_VERSION: i64 = 2;
 
 #[derive(Debug, Clone)]
 pub struct HistoryQuery {
@@ -512,7 +512,12 @@ fn open_and_migrate(db_path: &Path) -> Result<Connection, GenioError> {
             let backup_path = db_path.with_extension(format!("db.bak-v{current_ver}"));
             let _ = backup_database_online(&conn, &backup_path);
         }
-        apply_v1(&conn)?;
+        if current_ver < 1 {
+            apply_v1(&conn)?;
+        }
+        if current_ver < 2 {
+            apply_v2(&conn)?;
+        }
     }
 
     set_private_db_permissions(db_path);
@@ -637,16 +642,74 @@ fn apply_v1(conn: &Connection) -> Result<(), GenioError> {
     .map_err(|e| map_sql_err("DB_MIGRATE_V1", "Lỗi migration schema v1.", e))
 }
 
+fn table_has_column(conn: &Connection, table: &str, column: &str) -> bool {
+    let Ok(mut stmt) = conn.prepare(&format!("PRAGMA table_info({table})")) else {
+        return false;
+    };
+    let Ok(mut rows) = stmt.query([]) else {
+        return false;
+    };
+    while let Ok(Some(row)) = rows.next() {
+        if let Ok(name) = row.get::<_, String>(1)
+            && name.eq_ignore_ascii_case(column)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn apply_v2(conn: &Connection) -> Result<(), GenioError> {
+    for (col, ddl) in [
+        (
+            "shared_context_json",
+            "ALTER TABLE exam_snapshots ADD COLUMN shared_context_json TEXT",
+        ),
+        (
+            "shared_media_json",
+            "ALTER TABLE exam_snapshots ADD COLUMN shared_media_json TEXT",
+        ),
+        (
+            "game_type",
+            "ALTER TABLE exam_snapshots ADD COLUMN game_type INTEGER",
+        ),
+        (
+            "instruction",
+            "ALTER TABLE exam_snapshots ADD COLUMN instruction TEXT",
+        ),
+    ] {
+        if !table_has_column(conn, "exam_snapshots", col) {
+            conn.execute(ddl, [])
+                .map_err(|e| map_sql_err("DB_MIGRATE_V2", "Lỗi migration schema v2.", e))?;
+        }
+    }
+    conn.execute(
+        "INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (2, datetime('now'))",
+        [],
+    )
+    .map_err(|e| map_sql_err("DB_MIGRATE_V2_VER", "Lỗi ghi version migration v2.", e))?;
+    Ok(())
+}
+
 fn db_save_exam_snapshot(conn: &mut Connection, s: &ExamSnapshot) -> Result<(), GenioError> {
     let tx = conn
         .transaction()
         .map_err(|e| map_sql_err("DB_TX", "Lỗi transaction lưu bài thi.", e))?;
     let source_str = serde_json::to_string(&s.source).unwrap_or_else(|_| "\"json_import\"".into());
     let warnings_json = serde_json::to_string(&s.warnings).unwrap_or_else(|_| "[]".into());
+    let shared_context_json = s
+        .shared_context
+        .as_ref()
+        .and_then(|c| serde_json::to_string(c).ok());
+    let shared_media_json = if s.shared_media.is_empty() {
+        None
+    } else {
+        serde_json::to_string(&s.shared_media).ok()
+    };
     tx.execute(
         "INSERT OR REPLACE INTO exam_snapshots
-        (id, source, captured_at, source_exam_id, title, question_count, warnings_json, payload_hash, schema_fingerprint)
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        (id, source, captured_at, source_exam_id, title, question_count, warnings_json, payload_hash, schema_fingerprint, shared_context_json, shared_media_json, game_type, instruction)
+        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
         params![
             s.id.to_string(),
             source_str,
@@ -657,6 +720,10 @@ fn db_save_exam_snapshot(conn: &mut Connection, s: &ExamSnapshot) -> Result<(), 
             warnings_json,
             s.payload_hash,
             s.schema_fingerprint,
+            shared_context_json,
+            shared_media_json,
+            s.game_type,
+            s.instruction,
         ],
     )
     .map_err(|e| map_sql_err("DB_SAVE_EXAM", "Lỗi lưu exam snapshot.", e))?;
@@ -709,6 +776,10 @@ type ExamSnapshotRow = (
     String,
     String,
     String,
+    Option<String>,
+    Option<String>,
+    Option<i64>,
+    Option<String>,
 );
 
 type ResultJobRow = (
@@ -727,12 +798,13 @@ fn db_find_latest_result_by_hash(
     conn: &Connection,
     payload_hash: &str,
 ) -> Result<Option<AnalysisResultRecord>, GenioError> {
+    // Only reuse cached results that completed cleanly without missing/invalid answers.
     let row: Option<String> = conn
         .query_row(
             "SELECT j.id
              FROM analysis_jobs j
              JOIN exam_snapshots e ON j.exam_id = e.id
-             WHERE e.payload_hash = ?1 AND j.state IN ('completed', 'needs_review', 'Completed', 'NeedsReview')
+             WHERE e.payload_hash = ?1 AND j.state IN ('completed', 'Completed')
              ORDER BY j.created_at DESC
              LIMIT 1",
             params![payload_hash],
@@ -755,16 +827,41 @@ fn db_load_exam_snapshot(
 ) -> Result<Option<ExamSnapshot>, GenioError> {
     let row: Option<ExamSnapshotRow> = conn
         .query_row(
-            "SELECT source, captured_at, source_exam_id, title, warnings_json, payload_hash, schema_fingerprint
+            "SELECT source, captured_at, source_exam_id, title, warnings_json, payload_hash, schema_fingerprint, shared_context_json, shared_media_json, game_type, instruction
              FROM exam_snapshots WHERE id = ?1",
             params![exam_id.to_string()],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)),
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                    r.get(6)?,
+                    r.get(7)?,
+                    r.get(8)?,
+                    r.get(9)?,
+                    r.get(10)?,
+                ))
+            },
         )
         .optional()
         .map_err(|e| map_sql_err("DB_LOAD_EXAM", "Lỗi đọc exam snapshot.", e))?;
 
-    let Some((source_s, captured_s, source_exam_id, title, warnings_s, payload_hash, schema_fp)) =
-        row
+    let Some((
+        source_s,
+        captured_s,
+        source_exam_id,
+        title,
+        warnings_s,
+        payload_hash,
+        schema_fp,
+        shared_context_s,
+        shared_media_s,
+        game_type,
+        instruction,
+    )) = row
     else {
         return Ok(None);
     };
@@ -775,6 +872,13 @@ fn db_load_exam_snapshot(
         .map(|d| d.with_timezone(&Utc))
         .unwrap_or_else(|_| Utc::now());
     let warnings = serde_json::from_str(&warnings_s).unwrap_or_default();
+    let shared_context = shared_context_s
+        .as_deref()
+        .and_then(|s| serde_json::from_str(s).ok());
+    let shared_media = shared_media_s
+        .as_deref()
+        .and_then(|s| serde_json::from_str(s).ok())
+        .unwrap_or_default();
 
     let mut stmt = conn
         .prepare("SELECT question_json FROM questions WHERE exam_id = ?1 ORDER BY q_index ASC")
@@ -801,6 +905,10 @@ fn db_load_exam_snapshot(
         captured_at,
         source_exam_id,
         title,
+        shared_context,
+        shared_media,
+        game_type,
+        instruction,
         questions,
         warnings,
         payload_hash,
@@ -1298,6 +1406,10 @@ mod tests {
             captured_at: Utc::now(),
             source_exam_id: Some("EX-1".into()),
             title: Some("Sample Exam".into()),
+            shared_context: Some(ContentBlock::PlainText("Shared reading passage".into())),
+            shared_media: vec![],
+            game_type: Some(1),
+            instruction: Some("Read carefully".into()),
             questions: vec![Question {
                 id: "q1".into(),
                 index: 0,
@@ -1318,6 +1430,12 @@ mod tests {
 
         let loaded = store.load_exam_snapshot(exam_id).await.unwrap().unwrap();
         assert_eq!(loaded.questions.len(), 1);
+        assert_eq!(
+            loaded.shared_context_text().as_deref(),
+            Some("Shared reading passage")
+        );
+        assert_eq!(loaded.game_type, Some(1));
+        assert_eq!(loaded.instruction.as_deref(), Some("Read carefully"));
 
         // Simulate active job interrupted before restart
         let job_id = Uuid::new_v4();
@@ -1370,6 +1488,10 @@ mod tests {
                 captured_at: Utc::now(),
                 source_exam_id: Some("BK-1".into()),
                 title: Some("Backup Exam".into()),
+                shared_context: None,
+                shared_media: vec![],
+                game_type: None,
+                instruction: None,
                 questions: vec![],
                 warnings: vec![],
                 payload_hash: "bkhash".into(),
@@ -1415,6 +1537,10 @@ mod tests {
                     captured_at: Utc::now(),
                     source_exam_id: Some(format!("E-{i}")),
                     title: Some(format!("Exam {i}")),
+                    shared_context: None,
+                    shared_media: vec![],
+                    game_type: None,
+                    instruction: None,
                     questions: vec![],
                     warnings: vec![],
                     payload_hash: format!("hash-{i}"),
@@ -1458,6 +1584,143 @@ mod tests {
         assert_eq!(page1.len(), 2);
         assert_eq!(page2.len(), 2);
         assert_ne!(page1[0].job_id, page2[0].job_id);
+
+        store.shutdown().await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn migrates_v1_database_to_v2_and_skips_caching_needs_review_results() {
+        let dir = std::env::temp_dir().join(format!("genio_mig_v2_{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db_path = dir.join("genio.db");
+
+        // Create a legacy v1 schema database directly
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL);
+                 CREATE TABLE exam_snapshots (
+                    id TEXT PRIMARY KEY,
+                    source TEXT NOT NULL,
+                    captured_at TEXT NOT NULL,
+                    source_exam_id TEXT,
+                    title TEXT,
+                    question_count INTEGER NOT NULL,
+                    warnings_json TEXT NOT NULL,
+                    payload_hash TEXT NOT NULL,
+                    schema_fingerprint TEXT NOT NULL
+                 );
+                 CREATE TABLE questions (
+                    exam_id TEXT NOT NULL,
+                    q_index INTEGER NOT NULL,
+                    question_id TEXT NOT NULL,
+                    question_json TEXT NOT NULL,
+                    PRIMARY KEY (exam_id, q_index)
+                 );
+                 CREATE TABLE analysis_jobs (
+                    id TEXT PRIMARY KEY,
+                    exam_id TEXT NOT NULL,
+                    exam_title TEXT,
+                    provider_profile_id TEXT NOT NULL,
+                    provider_name TEXT NOT NULL,
+                    model TEXT NOT NULL,
+                    mode TEXT NOT NULL,
+                    state TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    started_at TEXT,
+                    finished_at TEXT,
+                    duration_ms INTEGER,
+                    error_code TEXT,
+                    error_message TEXT
+                 );
+                 CREATE TABLE analysis_batches (
+                    job_id TEXT NOT NULL,
+                    batch_index INTEGER NOT NULL,
+                    state TEXT NOT NULL,
+                    attempt_count INTEGER NOT NULL,
+                    duration_ms INTEGER,
+                    PRIMARY KEY (job_id, batch_index)
+                 );
+                 CREATE TABLE answer_items (
+                    job_id TEXT NOT NULL,
+                    question_id TEXT NOT NULL,
+                    question_index INTEGER NOT NULL,
+                    suggested_choice_id TEXT,
+                    suggested_answer_display TEXT,
+                    explanation TEXT NOT NULL,
+                    validation_status TEXT NOT NULL,
+                    warnings_json TEXT NOT NULL,
+                    reviewed INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY (job_id, question_id)
+                 );
+                 INSERT INTO schema_migrations(version, applied_at) VALUES (1, datetime('now'));",
+            )
+            .unwrap();
+        }
+
+        let store = StorageHandle::open(db_path).unwrap();
+        let exam_id = Uuid::new_v4();
+        store
+            .save_exam_snapshot(ExamSnapshot {
+                id: exam_id,
+                source: CaptureSource::BrowserCdp,
+                captured_at: Utc::now(),
+                source_exam_id: Some("V2-TEST".into()),
+                title: Some("Reading Round".into()),
+                shared_context: Some(ContentBlock::PlainText("Passage body".into())),
+                shared_media: vec![],
+                game_type: Some(1),
+                instruction: None,
+                questions: vec![],
+                warnings: vec![],
+                payload_hash: "hash-v2".into(),
+                schema_fingerprint: "fp-v2".into(),
+            })
+            .await
+            .unwrap();
+
+        let loaded = store.load_exam_snapshot(exam_id).await.unwrap().unwrap();
+        assert_eq!(loaded.shared_context_text().as_deref(), Some("Passage body"));
+
+        // Save a broken needs_review result; cache lookup by hash must NOT return it
+        store
+            .save_result(
+                AnalysisResultRecord {
+                    job_id: Uuid::new_v4(),
+                    exam_id,
+                    exam_title: Some("Reading Round".into()),
+                    provider_profile_id: "p1".into(),
+                    provider_name: "Gemini".into(),
+                    model: "gemini-3.5-flash-lite".into(),
+                    mode: AnalysisMode::Explain,
+                    created_at: Utc::now(),
+                    duration_ms: 500,
+                    items: vec![ValidatedAnswerItem {
+                        question_id: "q1".into(),
+                        question_index: 0,
+                        suggested_choice_id: None,
+                        suggested_answer_display: None,
+                        explanation: String::new(),
+                        validation_status: ValidationStatus::Invalid,
+                        pairs: vec![],
+                        warnings: vec!["bad".into()],
+                        reviewed: false,
+                    }],
+                    needs_review: true,
+                },
+                50,
+            )
+            .await
+            .unwrap();
+
+        assert!(
+            store
+                .find_latest_result_by_payload_hash("hash-v2".into())
+                .await
+                .unwrap()
+                .is_none()
+        );
 
         store.shutdown().await;
         let _ = std::fs::remove_dir_all(&dir);

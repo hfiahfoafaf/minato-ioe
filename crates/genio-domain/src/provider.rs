@@ -142,7 +142,7 @@ impl Default for ProviderProfile {
             max_retries: 2,
             max_concurrency: 1,
             max_response_bytes: 8 * 1024 * 1024,
-            max_output_tokens: Some(4096),
+            max_output_tokens: Some(8192),
             temperature: Some(0.2),
             top_p: None,
             send_raw_media: false,
@@ -194,12 +194,14 @@ pub struct ExportedProviderProfile {
     pub profile: ProviderProfile,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ProviderRequest {
     pub system_prompt: String,
     pub user_prompt: String,
     pub questions_json: String,
     pub expect_json: bool,
+    #[serde(default)]
+    pub response_schema_json: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

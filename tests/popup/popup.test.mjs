@@ -66,10 +66,20 @@ class FakeNode {
     this.id = "";
     this.title = "";
     this.type = "";
+    this.value = "";
+    this.placeholder = "";
     this.controls = false;
     this.src = "";
     this.alt = "";
     this.shadowRoot = null;
+  }
+
+  dispatchEvent(type) {
+    const set = this.listeners.get(type);
+    if (!set) return;
+    for (const fn of set) {
+      fn({ target: this, stopPropagation() {} });
+    }
   }
 
   get className() {
@@ -437,4 +447,71 @@ test("handles large exam fixture (50 questions), exam switch, error recovery, an
   assert.equal(sandbox.__genioPopup, undefined);
   assert.equal(docListeners.get("fullscreenchange").size, 0);
   assert.equal(winListeners.get("resize").size, 0);
+});
+
+test("quick search filters cards, shared passage toggles, warning displays, and badge reflects valid count", () => {
+  const { popup } = createPopupSandbox();
+
+  popup.setState({
+    exam_key: "exam-reading",
+    status: "ready",
+    title: "Cities of The Future",
+    subtitle: "1/2 câu ✓ • 850 ms • gemini-3.5-flash-lite",
+    shared_passage: "Researchers recently gave 1,000 people a questionnaire about Cities of The Future.",
+    progress_pct: 100,
+    items: [
+      {
+        question_id: "1573054",
+        index: 1,
+        prompt: "What were some people anxious about?",
+        answer: "D. Dark, dangerous places",
+        note: "Đoạn văn nêu rõ dark, dangerous places.",
+        warning: "",
+        valid: true
+      },
+      {
+        question_id: "1573058",
+        index: 2,
+        prompt: "What was one area of uncertainty mentioned about future cities?",
+        answer: "[Chưa có đáp án]",
+        note: "",
+        warning: "Model không trả về kết quả cho câu hỏi này.",
+        valid: false
+      }
+    ]
+  });
+  popup.flush();
+
+  const shadow = popup._debug().getShadow();
+  const badge = shadow.querySelectorAll((n) => n.classList.contains("g-pill"))[0];
+  assert.equal(badge.textContent, "1/2 ✓");
+  assert.ok(badge.classList.contains("warn"));
+
+  // Warning line renders on invalid card
+  const card2 = popup._debug().getCardElement("qid:1573058");
+  assert.ok(card2.textContent.includes("! Model không trả về kết quả"));
+
+  // Shared passage button toggles passage drawer
+  const passageBtn = shadow.querySelectorAll((n) => n.classList.contains("g-passage-btn"))[0];
+  const passageBox = shadow.querySelectorAll((n) => n.classList.contains("g-passage-box"))[0];
+  assert.equal(passageBtn.style.display, "inline-block");
+  assert.equal(passageBox.style.display, "none");
+  passageBtn.dispatchEvent("click");
+  assert.equal(passageBox.style.display, "block");
+  assert.ok(passageBox.textContent.includes("Cities of The Future"));
+
+  // Quick search filters to matching question without recreating DOM nodes
+  const card1Before = popup._debug().getCardElement("qid:1573054");
+  const searchInput = shadow.querySelectorAll((n) => n.classList.contains("g-search-in"))[0];
+  searchInput.value = "uncertainty";
+  searchInput.dispatchEvent("input");
+  assert.equal(card1Before.classList.contains("hidden"), true);
+  assert.equal(card2.classList.contains("hidden"), false);
+  assert.strictEqual(popup._debug().getCardElement("qid:1573054"), card1Before);
+
+  // Clear search restores both cards
+  const clearBtn = shadow.querySelectorAll((n) => n.title === "Xóa từ khóa tìm kiếm")[0];
+  clearBtn.dispatchEvent("click");
+  assert.equal(card1Before.classList.contains("hidden"), false);
+  assert.equal(card2.classList.contains("hidden"), false);
 });

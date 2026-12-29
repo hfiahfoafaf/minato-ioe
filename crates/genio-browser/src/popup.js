@@ -121,6 +121,11 @@
       color: var(--g-success);
       border-color: rgba(75, 203, 145, 0.36);
     }
+    .g-pill.warn {
+      background: rgba(232, 180, 92, 0.14);
+      color: var(--g-warning);
+      border-color: rgba(232, 180, 92, 0.42);
+    }
     .g-pill.error {
       background: rgba(241, 120, 130, 0.14);
       color: var(--g-danger);
@@ -181,6 +186,67 @@
       align-items: center;
       gap: 8px;
       flex-shrink: 0;
+    }
+    .g-sub-actions {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      flex-shrink: 0;
+    }
+    .g-passage-btn {
+      border: 1px solid rgba(85, 199, 232, 0.40);
+      background: rgba(85, 199, 232, 0.12);
+      color: var(--g-accent);
+      border-radius: 999px;
+      font-size: 10.5px;
+      font-weight: 600;
+      padding: 2px 9px;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .g-passage-btn.active {
+      background: rgba(85, 199, 232, 0.24);
+      border-color: var(--g-accent);
+      color: var(--g-text);
+    }
+    .g-passage-box {
+      padding: 8px 12px;
+      max-height: 140px;
+      overflow-y: auto;
+      background: var(--g-surface-2);
+      border-bottom: 1px solid var(--g-border);
+      font-size: calc(11.5px * var(--g-scale));
+      color: var(--g-text-sec);
+      line-height: 1.45;
+      white-space: pre-wrap;
+      user-select: text;
+      flex-shrink: 0;
+    }
+    .g-search-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 10px;
+      background: var(--g-surface-1);
+      border-bottom: 1px solid var(--g-border);
+      flex-shrink: 0;
+    }
+    .g-search-in {
+      flex: 1 1 auto;
+      min-width: 0;
+      border: 1px solid var(--g-border);
+      background: var(--g-surface-2);
+      color: var(--g-text);
+      border-radius: 7px;
+      font-size: 11.5px;
+      padding: 5px 8px;
+      outline: none;
+    }
+    .g-search-in:focus {
+      border-color: var(--g-accent);
+    }
+    .g-search-in::placeholder {
+      color: var(--g-text-muted);
     }
     .g-filter-btn {
       border: 1px solid rgba(232, 180, 92, 0.45);
@@ -418,6 +484,13 @@
       line-height: 1.4;
       word-break: break-word;
     }
+    .g-warn {
+      margin-top: 5px;
+      font-size: calc(11px * var(--g-scale));
+      color: var(--g-warning);
+      line-height: 1.35;
+      word-break: break-word;
+    }
     .g-empty {
       background: var(--g-surface-1);
       border: 1px solid var(--g-border);
@@ -468,7 +541,12 @@
   let progFill = null;
   let subEl = null;
   let subTextEl = null;
+  let passageBtn = null;
+  let passageBox = null;
   let filterBtn = null;
+  let searchRow = null;
+  let searchInput = null;
+  let searchClearBtn = null;
   let navEl = null;
   let bodyEl = null;
   let emptyEl = null;
@@ -484,6 +562,7 @@
       status: "listening",
       title: "Minato IOE",
       subtitle: "Đang tự lắng nghe IOE — vào bài thi để tự giải",
+      shared_passage: "",
       progress_pct: 0,
       items: []
     }
@@ -494,6 +573,8 @@
   let fontIdx = 0;
   let wideMode = false;
   let onlyReviewFilter = false;
+  let passageExpanded = false;
+  let searchQuery = "";
   let lastRenderedStateSig = "";
   let lastHeaderSig = "";
   let lastSubSig = "";
@@ -534,6 +615,7 @@
             prompt: String(obj.prompt || ""),
             answer: String(obj.answer || ""),
             note: String(obj.note || ""),
+            warning: String(obj.warning || ""),
             valid: Boolean(obj.valid),
             kind_label: String(obj.kind_label || ""),
             description: String(obj.description || ""),
@@ -548,6 +630,7 @@
       status: String(src.status || "listening"),
       title: String(src.title || "Minato IOE"),
       subtitle: String(src.subtitle || ""),
+      shared_passage: String(src.shared_passage || ""),
       progress_pct: typeof src.progress_pct === "number" ? src.progress_pct : 0,
       items
     };
@@ -559,6 +642,7 @@
       it.prompt,
       it.answer,
       it.note,
+      it.warning,
       it.valid,
       it.kind_label,
       it.description,
@@ -575,11 +659,14 @@
       st.status,
       st.title,
       st.subtitle,
+      st.shared_passage,
       st.progress_pct,
       st.items,
       minimized,
       wideMode,
-      onlyReviewFilter
+      onlyReviewFilter,
+      passageExpanded,
+      searchQuery
     ]);
   }
 
@@ -745,8 +832,17 @@
     const key = btn.getAttribute("data-genio-nav");
     const rec = cardMap.get(key);
     if (!rec) return;
+    let needRefresh = false;
     if (onlyReviewFilter && rec.item.valid) {
       onlyReviewFilter = false;
+      needRefresh = true;
+    }
+    if (searchQuery) {
+      searchQuery = "";
+      if (searchInput) searchInput.value = "";
+      needRefresh = true;
+    }
+    if (needRefresh) {
       renderNow(true);
     }
     if (typeof rec.el.scrollIntoView === "function") {
@@ -937,6 +1033,18 @@
     subEl = document.createElement("div");
     subEl.className = "g-sub";
     subTextEl = document.createElement("span");
+    const subActions = document.createElement("div");
+    subActions.className = "g-sub-actions";
+
+    passageBtn = document.createElement("button");
+    passageBtn.type = "button";
+    passageBtn.className = "g-passage-btn";
+    passageBtn.style.display = "none";
+    passageBtn.addEventListener("click", () => {
+      passageExpanded = !passageExpanded;
+      renderNow(true);
+    });
+
     filterBtn = document.createElement("button");
     filterBtn.type = "button";
     filterBtn.className = "g-filter-btn";
@@ -945,8 +1053,39 @@
       onlyReviewFilter = !onlyReviewFilter;
       renderNow(true);
     });
+    subActions.appendChild(passageBtn);
+    subActions.appendChild(filterBtn);
     subEl.appendChild(subTextEl);
-    subEl.appendChild(filterBtn);
+    subEl.appendChild(subActions);
+
+    passageBox = document.createElement("div");
+    passageBox.className = "g-passage-box";
+    passageBox.style.display = "none";
+
+    searchRow = document.createElement("div");
+    searchRow.className = "g-search-row";
+    searchRow.style.display = "none";
+    searchInput = document.createElement("input");
+    searchInput.type = "text";
+    searchInput.className = "g-search-in";
+    searchInput.placeholder = "Tìm nhanh câu hỏi / từ khóa...";
+    searchInput.addEventListener("input", () => {
+      searchQuery = String(searchInput.value || "").trim().toLowerCase();
+      renderNow(true);
+    });
+    searchClearBtn = document.createElement("button");
+    searchClearBtn.type = "button";
+    searchClearBtn.className = "g-btn";
+    searchClearBtn.textContent = "×";
+    searchClearBtn.title = "Xóa từ khóa tìm kiếm";
+    searchClearBtn.style.display = "none";
+    searchClearBtn.addEventListener("click", () => {
+      searchQuery = "";
+      searchInput.value = "";
+      renderNow(true);
+    });
+    searchRow.appendChild(searchInput);
+    searchRow.appendChild(searchClearBtn);
 
     navEl = document.createElement("div");
     navEl.className = "g-nav";
@@ -967,6 +1106,8 @@
     wrap.appendChild(headEl);
     wrap.appendChild(progTrack);
     wrap.appendChild(subEl);
+    wrap.appendChild(passageBox);
+    wrap.appendChild(searchRow);
     wrap.appendChild(navEl);
     wrap.appendChild(bodyEl);
     wrap.appendChild(toastEl);
@@ -975,29 +1116,48 @@
     return true;
   }
 
-  function updateHeaderAndProgress(st, solvedCount, totalCount, pct) {
+  function updateHeaderAndProgress(st, solvedCount, validCount, totalCount, pct) {
     const headerSig = JSON.stringify([
       st.status,
       st.title,
       solvedCount,
+      validCount,
       totalCount,
       pct,
       minimized,
-      wideMode
+      wideMode,
+      searchQuery
     ]);
     if (headerSig === lastHeaderSig) return;
     lastHeaderSig = headerSig;
 
+    const allFailed = st.status === "ready" && totalCount > 0 && validCount === 0;
     dot.className =
-      "g-dot" + (st.status === "solving" ? " solving" : st.status === "error" ? " error" : "");
+      "g-dot" +
+      (st.status === "solving"
+        ? " solving"
+        : st.status === "error" || allFailed
+          ? " error"
+          : "");
     titleEl.textContent = st.title || "Minato IOE";
 
     if (st.status === "solving") {
       badgeEl.className = "g-pill";
       badgeEl.textContent = `${solvedCount}/${totalCount}`;
     } else if (st.status === "ready") {
-      badgeEl.className = "g-pill ready";
-      badgeEl.textContent = `${totalCount} câu ✓`;
+      if (totalCount > 0 && validCount === totalCount) {
+        badgeEl.className = "g-pill ready";
+        badgeEl.textContent = `${totalCount} câu ✓`;
+      } else if (validCount > 0) {
+        badgeEl.className = "g-pill warn";
+        badgeEl.textContent = `${validCount}/${totalCount} ✓`;
+      } else if (totalCount > 0) {
+        badgeEl.className = "g-pill error";
+        badgeEl.textContent = `0/${totalCount} lỗi`;
+      } else {
+        badgeEl.className = "g-pill ready";
+        badgeEl.textContent = "0 câu";
+      }
     } else if (st.status === "error") {
       badgeEl.className = "g-pill error";
       badgeEl.textContent = "Cần kiểm tra";
@@ -1023,16 +1183,39 @@
     progFill.style.width = `${Math.min(100, Math.max(0, st.status === "ready" ? 100 : pct))}%`;
 
     subEl.style.display = minimized ? "none" : "flex";
+    searchRow.style.display = !minimized && totalCount > 1 ? "flex" : "none";
+    if (searchClearBtn) {
+      searchClearBtn.style.display = searchQuery ? "inline-block" : "none";
+    }
     navEl.style.display = !minimized && totalCount > 1 ? "flex" : "none";
     bodyEl.style.display = minimized ? "none" : "flex";
   }
 
   function updateSubbar(st, totalCount, warnCount) {
-    const subSig = JSON.stringify([st.subtitle, totalCount, warnCount, onlyReviewFilter, minimized]);
+    const hasPassage = Boolean(st.shared_passage && st.shared_passage.trim());
+    const subSig = JSON.stringify([
+      st.subtitle,
+      st.shared_passage,
+      totalCount,
+      warnCount,
+      onlyReviewFilter,
+      passageExpanded,
+      minimized
+    ]);
     if (subSig === lastSubSig) return;
     lastSubSig = subSig;
 
     subTextEl.textContent = st.subtitle || "";
+    if (hasPassage && !minimized) {
+      passageBtn.style.display = "inline-block";
+      passageBtn.className = "g-passage-btn" + (passageExpanded ? " active" : "");
+      passageBtn.textContent = passageExpanded ? "Ẩn bài đọc" : "Bài đọc ✓";
+      passageBox.textContent = st.shared_passage;
+      passageBox.style.display = passageExpanded ? "block" : "none";
+    } else {
+      passageBtn.style.display = "none";
+      passageBox.style.display = "none";
+    }
     if (warnCount > 0) {
       filterBtn.style.display = "inline-block";
       filterBtn.className = "g-filter-btn" + (onlyReviewFilter ? " active" : "");
@@ -1103,6 +1286,9 @@
     const noteEl = document.createElement("div");
     noteEl.className = "g-note";
 
+    const warnEl = document.createElement("div");
+    warnEl.className = "g-warn";
+
     el.appendChild(head);
     el.appendChild(descEl);
     el.appendChild(promptEl);
@@ -1110,6 +1296,7 @@
     el.appendChild(pairsEl);
     el.appendChild(mediaWrap);
     el.appendChild(noteEl);
+    el.appendChild(warnEl);
 
     return {
       key,
@@ -1127,6 +1314,7 @@
       audioEl: null,
       imgEl: null,
       noteEl,
+      warnEl,
       sig: "",
       item: null
     };
@@ -1252,6 +1440,19 @@
     } else {
       rec.noteEl.style.display = "none";
     }
+
+    if (it.warning) {
+      rec.warnEl.textContent = `! ${it.warning}`;
+      rec.warnEl.style.display = "block";
+    } else {
+      rec.warnEl.style.display = "none";
+    }
+  }
+
+  function itemMatchesSearch(it, q) {
+    if (!q) return true;
+    const hay = `${it.index} câu ${it.index} ${it.prompt} ${it.answer} ${it.description} ${it.note} ${it.warning}`.toLowerCase();
+    return hay.includes(q);
   }
 
   function patchNavigationAndBody(st, warnCount) {
@@ -1316,7 +1517,8 @@
       patchQuestionCard(cardRec, it, isPending);
 
       const hideByFilter = onlyReviewFilter && warnCount > 0 && it.valid;
-      cardRec.el.classList.toggle("hidden", hideByFilter);
+      const hideBySearch = !itemMatchesSearch(it, searchQuery);
+      cardRec.el.classList.toggle("hidden", hideByFilter || hideBySearch);
     }
 
     // Prune removed items
@@ -1355,6 +1557,7 @@
     const prevScrollTop = bodyEl ? bodyEl.scrollTop : 0;
     const items = st.items;
     const solvedCount = items.filter((it) => Boolean(it.answer) || it.pairs.length > 0).length;
+    const validCount = items.filter((it) => it.valid).length;
     const warnCount = items.filter(
       (it) => (Boolean(it.answer) || it.pairs.length > 0) && !it.valid
     ).length;
@@ -1365,7 +1568,7 @@
           ? Math.round((solvedCount / items.length) * 100)
           : 0;
 
-    updateHeaderAndProgress(st, solvedCount, items.length, pct);
+    updateHeaderAndProgress(st, solvedCount, validCount, items.length, pct);
     updateSubbar(st, items.length, warnCount);
     patchNavigationAndBody(st, warnCount);
 
@@ -1426,6 +1629,9 @@
       if ((normalized.status === "solving" || normalized.status === "ready") && examChanged) {
         lastExamKey = key;
         onlyReviewFilter = false;
+        passageExpanded = false;
+        searchQuery = "";
+        if (searchInput) searchInput.value = "";
         minimized = false;
       } else if (normalized.status === "error") {
         minimized = false;

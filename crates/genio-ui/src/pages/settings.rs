@@ -107,7 +107,10 @@ pub fn render_settings(
                     ui.add_space(SPACE_SM);
                     ui.horizontal_wrapped(|ui| {
                         ui.label(tr(lang, "Trình duyệt:", "Browser:"));
-                        for b in ["auto", "chrome", "chromium", "edge", "brave"] {
+                        for b in [
+                            "auto", "firefox", "chrome", "chromium", "edge", "brave", "vivaldi",
+                            "opera",
+                        ] {
                             if ui.selectable_label(draft.capture.browser == b, b).clicked() {
                                 draft.capture.browser = b.to_string();
                             }

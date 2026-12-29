@@ -4,19 +4,65 @@ use std::time::Instant;
 
 use chrono::Utc;
 use genio_domain::{
-    AnalysisBatchRecord, AnalysisJob, AnalysisMode, AnalysisResultRecord, AppEvent, ExamSnapshot,
-    GenioError, JobFailureSummary, JobProgress, JobState, ParsedAnswerSet, ProviderProfile,
-    ProviderProgress, ProviderRequest, Question, RawAnswerItem, ResultSummary, ValidatedAnswerItem,
-    ValidationStatus, parse_matching_pairs,
+    AnalysisBatchRecord, AnalysisJob, AnalysisMode, AnalysisResultRecord, AppEvent, Choice,
+    ExamSnapshot, GenioError, JobFailureSummary, JobProgress, JobState, MatchingPair,
+    ParsedAnswerSet, ProviderProfile, ProviderProgress, ProviderRequest, Question, RawAnswerItem,
+    ResultSummary, ValidatedAnswerItem, ValidationStatus, parse_matching_pairs,
 };
 use genio_providers::ProviderRouter;
 use genio_secrets::SecretStore;
 use genio_storage::StorageHandle;
-use genio_telemetry::{LogLevel, RedactedLogStore};
-use serde_json::json;
+use genio_telemetry::{LogLevel, RedactedLogStore, redact_text};
+use serde_json::{Value, json};
 use tokio::sync::{broadcast, mpsc};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
+
+const MAX_QUESTIONS_PER_BATCH: usize = 15;
+
+/// Strict OpenAPI-subset JSON schema for Gemini `generationConfig.responseSchema`.
+/// Guarantees valid structured JSON output at the decoder level.
+pub fn answer_response_schema_json() -> String {
+    json!({
+        "type": "OBJECT",
+        "properties": {
+            "schema_version": { "type": "INTEGER" },
+            "items": {
+                "type": "ARRAY",
+                "items": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "question_id": { "type": "STRING" },
+                        "suggested_answer": { "type": "STRING" },
+                        "explanation": { "type": "STRING" },
+                        "status": {
+                            "type": "STRING",
+                            "enum": ["answered", "ambiguous", "unanswerable"]
+                        },
+                        "pairs": {
+                            "type": "ARRAY",
+                            "items": {
+                                "type": "OBJECT",
+                                "properties": {
+                                    "left": { "type": "STRING" },
+                                    "right": { "type": "STRING" }
+                                },
+                                "required": ["left", "right"]
+                            }
+                        },
+                        "warnings": {
+                            "type": "ARRAY",
+                            "items": { "type": "STRING" }
+                        }
+                    },
+                    "required": ["question_id", "suggested_answer", "explanation", "status"]
+                }
+            }
+        },
+        "required": ["schema_version", "items"]
+    })
+    .to_string()
+}
 
 pub fn build_batches(questions: &[Question], max_batch_chars: usize) -> Vec<Vec<Question>> {
     let budget = max_batch_chars.max(1);
@@ -26,7 +72,9 @@ pub fn build_batches(questions: &[Question], max_batch_chars: usize) -> Vec<Vec<
 
     for q in questions {
         let est = estimate_question_chars(q);
-        if !current.is_empty() && current_chars + est > budget {
+        if !current.is_empty()
+            && (current_chars + est > budget || current.len() >= MAX_QUESTIONS_PER_BATCH)
+        {
             batches.push(std::mem::take(&mut current));
             current_chars = 0;
         }
@@ -55,27 +103,45 @@ pub fn build_prompt_request(
     mode: AnalysisMode,
     send_raw_media: bool,
 ) -> ProviderRequest {
+    build_prompt_request_with_context(batch, mode, send_raw_media, None, None, None)
+}
+
+pub fn build_prompt_request_with_context(
+    batch: &[Question],
+    mode: AnalysisMode,
+    send_raw_media: bool,
+    shared_context: Option<&str>,
+    exam_instruction: Option<&str>,
+    game_type: Option<i64>,
+) -> ProviderRequest {
     let mode_instruction = match mode {
         AnalysisMode::QuickAnswer => {
-            "Mode: Quick Answer (FASTEST). Return the exact answer immediately with an ultra-short Vietnamese hint (<= 10 words) in explanation. If ambiguous, set status=\"ambiguous\"."
+            "Mode: Quick Answer (FASTEST). Return the exact answer immediately with an ultra-short Vietnamese hint (<= 10 words) in explanation. If truly uncertain, set status=\"ambiguous\"."
         }
         AnalysisMode::Explain => {
-            "Mode: Explain. Provide the suggested answer and a concise, clear Vietnamese explanation."
+            "Mode: Explain. Provide the exact suggested answer and a concise, clear Vietnamese explanation (1-2 short sentences)."
         }
         AnalysisMode::DeepReview => {
-            "Mode: Deep Review. Explain grammar/vocabulary/audio clues in Vietnamese and analyze distractors."
+            "Mode: Deep Review. Explain grammar/vocabulary/reading/audio clues in Vietnamese and briefly explain why distractors are wrong."
         }
     };
 
     let system_prompt = format!(
-        "You are an educational study assistant for English (IOE) exams. {mode_instruction}\n\
-         IOE question types: type=10 multiple choice (return label A/B/C/D; 【text】 marks underlined letters), \
-         type=1 True/False, type=2 fill-in-the-blank ('*' or '___' marks blank; return exact missing word/letters), \
-         type=3 arrange words/letters (return full ordered sentence), type=4..6 fix error/rewrite, \
-         type=7 matching pairs (include \"pairs\":[{{\"left\":\"...\",\"right\":\"...\"}}] AND \"left -> right\" lines in suggested_answer), \
-         type=8..9 word typing/listening.\n\
-         Return STRICT JSON only:\n\
-         {{\"schema_version\":1,\"items\":[{{\"question_id\":\"<id>\",\"suggested_answer\":\"<A/B/C/D or short answer>\",\"pairs\":[],\"explanation\":\"<short text>\",\"status\":\"answered\",\"warnings\":[]}}]}}"
+        "You are an expert educational study assistant for Vietnamese IOE (Internet Olympiads of English) exams. {mode_instruction}\n\
+         Rules for IOE question types:\n\
+         - Reading comprehension: If a SHARED READING PASSAGE is provided, base ALL answers strictly on the facts in that passage.\n\
+         - Multiple choice (choices array is non-empty, e.g. type=10): Return ONLY the single choice letter (A, B, C, or D) in `suggested_answer`. 【text】 marks underlined letters for pronunciation/stress/error questions — compare IPA sounds carefully.\n\
+         - True / False (type=1): Return \"True\" or \"False\" (or the matching choice letter if choices are provided).\n\
+         - Fill-in-the-blank (type=2): '*' or '___' marks missing letters/words. If `blank_chars` > 0, each '*' is one letter — return ONLY the exact missing word or letters.\n\
+         - Arrange words/sentence (type=3): Combine the given words/segments into the complete, grammatically correct sentence with proper capitalization and punctuation.\n\
+         - Find / fix error (type=4..6): Return the exact wrong/corrected word or corrected sentence as asked.\n\
+         - Matching pairs (type=7 or game_type=2/6): Fill `pairs` as [{{\"left\":\"...\",\"right\":\"...\"}}] AND put `left -> right` lines in `suggested_answer`.\n\
+         - Remove extra letter (game_type=8): Return the extra letter to remove (and show the corrected word in explanation).\n\
+         - Word typing / listening (type=8..9): Return the exact English word/phrase.\n\
+         CRITICAL OUTPUT RULES:\n\
+         1. Return STRICT JSON ONLY matching the schema: {{\"schema_version\":1,\"items\":[{{\"question_id\":\"<exact input question_id string>\",\"suggested_answer\":\"<answer>\",\"pairs\":[],\"explanation\":\"<Vietnamese text>\",\"status\":\"answered\",\"warnings\":[]}}]}}\n\
+         2. Copy every `question_id` EXACTLY as a string from the input array (never replace with 1, 2, 3).\n\
+         3. Return exactly ONE item per input question in the same order."
     );
 
     let safe_questions: Vec<_> = batch
@@ -90,13 +156,28 @@ pub fn build_prompt_request(
             if let Some(f) = q.format {
                 obj.insert("exercise_format".into(), json!(f));
             }
+            if let Some(gt) = game_type {
+                obj.insert("game_type".into(), json!(gt));
+            }
             if let Some(ref d) = q.description {
                 let txt = d.as_clean_text();
                 if !txt.trim().is_empty() {
                     obj.insert("description".into(), json!(txt));
                 }
             }
-            obj.insert("prompt".into(), json!(q.prompt.as_clean_text()));
+            let clean_prompt = q.prompt.as_clean_text();
+            let star_count = clean_prompt.chars().filter(|&c| c == '*').count();
+            let num_t_char = q
+                .source_metadata
+                .fields
+                .get("numTChar")
+                .and_then(|s| s.parse::<usize>().ok())
+                .unwrap_or(0);
+            let blank_chars = num_t_char.max(star_count);
+            if blank_chars > 0 {
+                obj.insert("blank_chars".into(), json!(blank_chars));
+            }
+            obj.insert("prompt".into(), json!(clean_prompt));
             if !q.choices.is_empty() {
                 let choices: Vec<_> = q
                     .choices
@@ -111,6 +192,12 @@ pub fn build_prompt_request(
                     .collect();
                 obj.insert("choices".into(), json!(choices));
             }
+            if q.first_safe_audio_url().is_some() {
+                obj.insert("has_audio".into(), json!(true));
+            }
+            if q.first_safe_image_url().is_some() {
+                obj.insert("has_image".into(), json!(true));
+            }
             if send_raw_media {
                 let media_urls: Vec<_> = q
                     .media
@@ -122,38 +209,88 @@ pub fn build_prompt_request(
                     obj.insert("media_urls".into(), json!(media_urls));
                 }
             }
-            serde_json::Value::Object(obj)
+            Value::Object(obj)
         })
         .collect();
 
     let questions_json =
         serde_json::to_string(&safe_questions).unwrap_or_else(|_| "[]".to_string());
-    let user_prompt = format!("Analyze {} question(s):\n{}", batch.len(), questions_json);
+
+    let mut user_prompt = String::new();
+    if let Some(inst) = exam_instruction.map(str::trim).filter(|s| !s.is_empty()) {
+        user_prompt.push_str("EXAM INSTRUCTION:\n");
+        user_prompt.push_str(inst);
+        user_prompt.push_str("\n\n");
+    }
+    if let Some(ctx) = shared_context.map(str::trim).filter(|s| !s.is_empty()) {
+        user_prompt.push_str("SHARED READING PASSAGE / CONTEXT (applies to all questions below):\n");
+        user_prompt.push_str(ctx);
+        user_prompt.push_str("\n\n");
+    }
+    user_prompt.push_str(&format!(
+        "Analyze {} question(s) and return STRICT JSON:\n{}",
+        batch.len(),
+        questions_json
+    ));
 
     ProviderRequest {
         system_prompt,
         user_prompt,
         questions_json,
         expect_json: true,
+        response_schema_json: Some(answer_response_schema_json()),
     }
 }
 
 pub fn parse_model_answer_set(raw_text: &str) -> Result<ParsedAnswerSet, GenioError> {
     let trimmed = raw_text.trim();
-    let json_slice = strip_markdown_json_fence(trimmed);
-
-    if let Ok(parsed) = serde_json::from_str::<ParsedAnswerSet>(json_slice) {
-        return Ok(parsed);
+    if trimmed.is_empty() {
+        return Err(GenioError::Validation {
+            code: "INVALID_AI_JSON".to_string(),
+            user_message: "AI trả về nội dung rỗng.".to_string(),
+            technical_detail: "empty model response".to_string(),
+        });
     }
 
-    // Try finding outermost JSON object if wrapped in brief text
+    let json_slice = strip_markdown_json_fence(trimmed);
+
+    // Stage 1: Direct or lightly cleaned JSON Value parse
+    let mut candidates: Vec<String> = Vec::with_capacity(4);
+    candidates.push(json_slice.to_string());
     if let (Some(start), Some(end)) = (json_slice.find('{'), json_slice.rfind('}'))
         && start < end
     {
-        let candidate = &json_slice[start..=end];
-        if let Ok(parsed) = serde_json::from_str::<ParsedAnswerSet>(candidate) {
+        candidates.push(json_slice[start..=end].to_string());
+    }
+    if let (Some(start), Some(end)) = (json_slice.find('['), json_slice.rfind(']'))
+        && start < end
+    {
+        candidates.push(json_slice[start..=end].to_string());
+    }
+
+    for cand in &candidates {
+        if let Ok(val) = serde_json::from_str::<Value>(cand)
+            && let Some(parsed) = parse_answer_set_from_value(&val)
+        {
             return Ok(parsed);
         }
+        let no_trailing = remove_trailing_commas(cand);
+        if no_trailing != *cand
+            && let Ok(val) = serde_json::from_str::<Value>(&no_trailing)
+            && let Some(parsed) = parse_answer_set_from_value(&val)
+        {
+            return Ok(parsed);
+        }
+    }
+
+    // Stage 2: Salvage every complete item object even if the response was truncated (e.g. MAX_TOKENS)
+    let mut seen = HashSet::new();
+    let salvaged = extract_completed_items_from_stream_prefix(json_slice, &mut seen);
+    if !salvaged.is_empty() {
+        return Ok(ParsedAnswerSet {
+            schema_version: 1,
+            items: salvaged,
+        });
     }
 
     Err(GenioError::Validation {
@@ -166,15 +303,465 @@ pub fn parse_model_answer_set(raw_text: &str) -> Result<ParsedAnswerSet, GenioEr
     })
 }
 
+fn parse_answer_set_from_value(val: &Value) -> Option<ParsedAnswerSet> {
+    match val {
+        Value::Array(arr) => {
+            let items: Vec<RawAnswerItem> = arr
+                .iter()
+                .filter_map(parse_raw_item_from_value)
+                .collect();
+            if items.is_empty() && !arr.is_empty() {
+                return None;
+            }
+            Some(ParsedAnswerSet {
+                schema_version: 1,
+                items,
+            })
+        }
+        Value::Object(map) => {
+            let schema_version = map
+                .get("schema_version")
+                .and_then(Value::as_u64)
+                .map(|v| v as u32)
+                .unwrap_or(1);
+
+            for key in ["items", "answers", "results", "questions", "output"] {
+                if let Some(arr) = map.get(key).and_then(Value::as_array) {
+                    let items: Vec<RawAnswerItem> = arr
+                        .iter()
+                        .filter_map(parse_raw_item_from_value)
+                        .collect();
+                    if !items.is_empty() || arr.is_empty() {
+                        return Some(ParsedAnswerSet {
+                            schema_version,
+                            items,
+                        });
+                    }
+                }
+            }
+
+            if let Some(data_val) = map.get("data")
+                && let Some(nested) = parse_answer_set_from_value(data_val)
+            {
+                return Some(nested);
+            }
+
+            // Single unwrapped item object
+            if let Some(single) = parse_raw_item_from_value(val) {
+                return Some(ParsedAnswerSet {
+                    schema_version,
+                    items: vec![single],
+                });
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+fn value_to_id_string(v: &Value) -> Option<String> {
+    match v {
+        Value::String(s) if !s.trim().is_empty() => Some(s.trim().to_string()),
+        Value::Number(n) => Some(n.to_string()),
+        _ => None,
+    }
+}
+
+fn value_to_answer_string(v: &Value) -> Option<String> {
+    match v {
+        Value::Null => None,
+        Value::String(s) => {
+            let trimmed = s.trim();
+            if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed.to_string())
+            }
+        }
+        Value::Bool(b) => Some(if *b { "True" } else { "False" }.to_string()),
+        Value::Number(n) => Some(n.to_string()),
+        Value::Array(arr) => {
+            let parts: Vec<String> = arr
+                .iter()
+                .filter_map(value_to_answer_string)
+                .collect();
+            if parts.is_empty() {
+                None
+            } else {
+                Some(parts.join(", "))
+            }
+        }
+        Value::Object(obj) => obj
+            .get("label")
+            .or_else(|| obj.get("answer"))
+            .or_else(|| obj.get("text"))
+            .or_else(|| obj.get("value"))
+            .or_else(|| obj.get("id"))
+            .and_then(value_to_answer_string),
+    }
+}
+
+fn parse_pairs_from_value(v: Option<&Value>) -> Vec<MatchingPair> {
+    let Some(Value::Array(arr)) = v else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for entry in arr {
+        match entry {
+            Value::Object(o) => {
+                let left = o
+                    .get("left")
+                    .or_else(|| o.get("from"))
+                    .or_else(|| o.get("source"))
+                    .or_else(|| o.get("key"))
+                    .or_else(|| o.get("a"))
+                    .and_then(value_to_answer_string);
+                let right = o
+                    .get("right")
+                    .or_else(|| o.get("to"))
+                    .or_else(|| o.get("target"))
+                    .or_else(|| o.get("value"))
+                    .or_else(|| o.get("b"))
+                    .and_then(value_to_answer_string);
+                if let (Some(l), Some(r)) = (left, right) {
+                    out.push(MatchingPair { left: l, right: r });
+                }
+            }
+            Value::Array(pair_arr) if pair_arr.len() == 2 => {
+                if let (Some(l), Some(r)) = (
+                    value_to_answer_string(&pair_arr[0]),
+                    value_to_answer_string(&pair_arr[1]),
+                ) {
+                    out.push(MatchingPair { left: l, right: r });
+                }
+            }
+            Value::String(s) => {
+                out.extend(parse_matching_pairs(s));
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+fn parse_warnings_from_value(v: Option<&Value>) -> Vec<String> {
+    match v {
+        Some(Value::Array(arr)) => arr
+            .iter()
+            .filter_map(value_to_answer_string)
+            .collect(),
+        Some(Value::String(s)) if !s.trim().is_empty() => vec![s.trim().to_string()],
+        _ => Vec::new(),
+    }
+}
+
+fn parse_raw_item_from_value(val: &Value) -> Option<RawAnswerItem> {
+    let obj = val.as_object()?;
+    let question_id = obj
+        .get("question_id")
+        .or_else(|| obj.get("id"))
+        .or_else(|| obj.get("qid"))
+        .or_else(|| obj.get("questionId"))
+        .or_else(|| obj.get("question_index"))
+        .or_else(|| obj.get("index"))
+        .and_then(value_to_id_string)?;
+
+    let suggested_answer = obj
+        .get("suggested_answer")
+        .or_else(|| obj.get("answer"))
+        .or_else(|| obj.get("ans"))
+        .or_else(|| obj.get("correct_answer"))
+        .or_else(|| obj.get("selected_answer"))
+        .or_else(|| obj.get("choice"))
+        .or_else(|| obj.get("option"))
+        .and_then(value_to_answer_string);
+
+    let explanation = obj
+        .get("explanation")
+        .or_else(|| obj.get("reason"))
+        .or_else(|| obj.get("note"))
+        .or_else(|| obj.get("rationale"))
+        .or_else(|| obj.get("explain"))
+        .and_then(value_to_answer_string);
+
+    let status = obj.get("status").and_then(value_to_answer_string);
+
+    let pairs = parse_pairs_from_value(
+        obj.get("pairs")
+            .or_else(|| obj.get("matching_pairs"))
+            .or_else(|| obj.get("matches")),
+    );
+
+    let warnings = parse_warnings_from_value(
+        obj.get("warnings").or_else(|| obj.get("warning")),
+    );
+
+    Some(RawAnswerItem {
+        question_id,
+        suggested_answer,
+        explanation,
+        status,
+        pairs,
+        warnings,
+    })
+}
+
 fn strip_markdown_json_fence(s: &str) -> &str {
     let s = s.trim();
-    if let Some(rest) = s.strip_prefix("```json") {
-        rest.trim().strip_suffix("```").unwrap_or(rest).trim()
-    } else if let Some(rest) = s.strip_prefix("```") {
-        rest.trim().strip_suffix("```").unwrap_or(rest).trim()
-    } else {
-        s
+    if let Some(fence_start) = s.find("```") {
+        let after = &s[fence_start + 3..];
+        let body = if let Some(nl) = after.find('\n') {
+            &after[nl + 1..]
+        } else {
+            after
+        };
+        if let Some(fence_end) = body.rfind("```") {
+            return body[..fence_end].trim();
+        }
+        return body.trim();
     }
+    s
+}
+
+fn remove_trailing_commas(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let bytes = input.as_bytes();
+    let mut in_str = false;
+    let mut escaped = false;
+    let mut i = 0;
+
+    while i < bytes.len() {
+        let b = bytes[i];
+        if in_str {
+            if escaped {
+                escaped = false;
+            } else if b == b'\\' {
+                escaped = true;
+            } else if b == b'"' {
+                in_str = false;
+            }
+            let ch = input[i..].chars().next().unwrap_or('\0');
+            out.push(ch);
+            i += ch.len_utf8();
+            continue;
+        }
+        if b == b'"' {
+            in_str = true;
+            out.push('"');
+            i += 1;
+            continue;
+        }
+        if b == b',' {
+            let mut j = i + 1;
+            while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+                j += 1;
+            }
+            if j < bytes.len() && (bytes[j] == b'}' || bytes[j] == b']') {
+                i += 1;
+                continue;
+            }
+        }
+        let ch = input[i..].chars().next().unwrap_or('\0');
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+fn resolve_question_index_for_item(
+    raw_qid: &str,
+    batch: &[Question],
+    exact_id_to_pos: &HashMap<&str, usize>,
+) -> Option<usize> {
+    let trimmed = raw_qid.trim();
+    if let Some(&pos) = exact_id_to_pos.get(trimmed) {
+        return Some(pos);
+    }
+
+    // Try stripping common prefixes like "#", "Q", "id:", "Câu "
+    let stripped = trimmed
+        .trim_start_matches('#')
+        .trim_start_matches("id:")
+        .trim_start_matches("ID:")
+        .trim();
+    if let Some(&pos) = exact_id_to_pos.get(stripped) {
+        return Some(pos);
+    }
+    if let Some(pos) = batch
+        .iter()
+        .position(|q| q.id.eq_ignore_ascii_case(stripped))
+    {
+        return Some(pos);
+    }
+
+    // Fallback: explicit 1-based question number ("1", "Q1", "Câu 1", "Question 1")
+    let lower = stripped.to_ascii_lowercase();
+    let num_str = lower
+        .strip_prefix("question")
+        .or_else(|| lower.strip_prefix("câu"))
+        .or_else(|| lower.strip_prefix("cau"))
+        .or_else(|| lower.strip_prefix('q'))
+        .unwrap_or(&lower)
+        .trim()
+        .trim_start_matches(['#', ':', '.', ' '])
+        .trim();
+    if !num_str.is_empty()
+        && num_str.chars().all(|c| c.is_ascii_digit())
+        && let Ok(one_based) = num_str.parse::<usize>()
+        && one_based >= 1
+    {
+        if let Some(pos) = batch.iter().position(|q| q.index + 1 == one_based) {
+            return Some(pos);
+        }
+        if one_based <= batch.len() {
+            return Some(one_based - 1);
+        }
+    }
+
+    None
+}
+
+fn normalize_match_text(s: &str) -> String {
+    let trimmed = s
+        .trim()
+        .trim_matches(|c: char| matches!(c, '"' | '\'' | '`' | '*' | '“' | '”' | '‘' | '’'));
+    let collapsed = trimmed.split_whitespace().collect::<Vec<_>>().join(" ");
+    collapsed
+        .trim_end_matches(['.', '!', '?', ';', ','])
+        .trim()
+        .to_ascii_lowercase()
+}
+
+fn extract_leading_choice_label(raw: &str) -> Option<(String, String)> {
+    let trimmed = raw
+        .trim()
+        .trim_matches(|c: char| matches!(c, '*' | '`' | '"' | '\''));
+    let lower = trimmed.to_lowercase();
+
+    // Strip natural-language prefixes: "Option A", "Choice A", "Answer: A", "Đáp án: A", "Chọn A"
+    for prefix in [
+        "đáp án đúng là",
+        "dap an dung la",
+        "đáp án đúng",
+        "dap an dung",
+        "đáp án",
+        "dap an",
+        "chọn",
+        "chon",
+        "the correct answer is",
+        "correct answer",
+        "option",
+        "choice",
+        "answer",
+    ] {
+        if let Some(rest_lower) = lower.strip_prefix(prefix) {
+            let rest = rest_lower
+                .trim_start_matches([':', ' ', '-', '–', '—'])
+                .trim();
+            if let Some(found) = extract_leading_choice_label(rest) {
+                return Some(found);
+            }
+        }
+    }
+
+    // "(A)" / "[A]" / "(A) text"
+    if (lower.starts_with('(') || lower.starts_with('[')) && lower.len() >= 3 {
+        let close = if lower.starts_with('(') { ')' } else { ']' };
+        if let Some(pos) = lower.find(close)
+            && pos == 2
+        {
+            let ch = lower.as_bytes()[1] as char;
+            if ch.is_ascii_alphabetic() {
+                let tail = lower[pos + 1..]
+                    .trim_start_matches(['.', ':', '-', ' '])
+                    .to_string();
+                return Some((ch.to_ascii_uppercase().to_string(), tail));
+            }
+        }
+    }
+
+    // Single letter "A" or "A." / "A)" / "A:" / "A. text" / "A) text" / "A - text"
+    let mut chars = lower.chars();
+    let first = chars.next()?;
+    if !first.is_ascii_alphabetic() {
+        return None;
+    }
+    let rest = chars.as_str();
+    if rest.is_empty() || rest == "." || rest == ")" || rest == ":" {
+        return Some((first.to_ascii_uppercase().to_string(), String::new()));
+    }
+    if let Some(after) = rest
+        .strip_prefix(". ")
+        .or_else(|| rest.strip_prefix(") "))
+        .or_else(|| rest.strip_prefix(": "))
+        .or_else(|| rest.strip_prefix(" - "))
+        .or_else(|| rest.strip_prefix(" – "))
+    {
+        return Some((
+            first.to_ascii_uppercase().to_string(),
+            after.trim().to_string(),
+        ));
+    }
+    None
+}
+
+fn match_choice<'a>(choices: &'a [Choice], raw_ans: &str) -> Option<&'a Choice> {
+    let ans_trim = raw_ans.trim();
+    if ans_trim.is_empty() {
+        return None;
+    }
+
+    // 1. Exact ID or exact label
+    if let Some(c) = choices
+        .iter()
+        .find(|c| c.id.eq_ignore_ascii_case(ans_trim) || c.label.eq_ignore_ascii_case(ans_trim))
+    {
+        return Some(c);
+    }
+
+    // 2. Normalized text match (checked BEFORE label prefix so e.g. "A.M." matches "A.M.")
+    let norm_ans = normalize_match_text(ans_trim);
+    if !norm_ans.is_empty()
+        && let Some(c) = choices.iter().find(|c| {
+            normalize_match_text(&c.content.as_clean_text()) == norm_ans
+                || normalize_match_text(&c.content.as_plain_text()) == norm_ans
+        })
+    {
+        return Some(c);
+    }
+
+    // 3. Leading label ("A.", "(B)", "Option C", "Đáp án: D", "B. text")
+    if let Some((lbl, tail)) = extract_leading_choice_label(ans_trim) {
+        if !tail.is_empty() {
+            let norm_tail = normalize_match_text(&tail);
+            if !norm_tail.is_empty()
+                && let Some(by_tail) = choices.iter().find(|c| {
+                    normalize_match_text(&c.content.as_clean_text()) == norm_tail
+                        || normalize_match_text(&c.content.as_plain_text()) == norm_tail
+                })
+            {
+                return Some(by_tail);
+            }
+        }
+        if let Some(by_lbl) = choices.iter().find(|c| c.label.eq_ignore_ascii_case(&lbl)) {
+            return Some(by_lbl);
+        }
+    }
+
+    // 4. Unique substring containment match for longer descriptive answers
+    if norm_ans.len() >= 6 {
+        let mut hits = choices.iter().filter(|c| {
+            let c_norm = normalize_match_text(&c.content.as_clean_text());
+            !c_norm.is_empty() && (c_norm.contains(&norm_ans) || norm_ans.contains(&c_norm))
+        });
+        if let Some(first) = hits.next()
+            && hits.next().is_none()
+        {
+            return Some(first);
+        }
+    }
+
+    None
 }
 
 pub fn validate_batch_answers(
@@ -182,25 +769,39 @@ pub fn validate_batch_answers(
     parsed: &ParsedAnswerSet,
     mode: AnalysisMode,
 ) -> (Vec<ValidatedAnswerItem>, bool) {
-    let mut by_id: HashMap<&str, Vec<&genio_domain::RawAnswerItem>> = HashMap::new();
-    let expected_ids: HashSet<&str> = batch.iter().map(|q| q.id.as_str()).collect();
-    let mut unknown_count = 0usize;
+    let exact_id_to_pos: HashMap<&str, usize> = batch
+        .iter()
+        .enumerate()
+        .map(|(pos, q)| (q.id.as_str(), pos))
+        .collect();
+
+    let mut by_pos: HashMap<usize, Vec<&RawAnswerItem>> = HashMap::new();
+    let mut unmatched_items: Vec<&RawAnswerItem> = Vec::new();
 
     for item in &parsed.items {
-        let qid = item.question_id.trim();
-        if expected_ids.contains(qid) {
-            by_id.entry(qid).or_default().push(item);
+        if let Some(pos) = resolve_question_index_for_item(&item.question_id, batch, &exact_id_to_pos)
+        {
+            by_pos.entry(pos).or_default().push(item);
         } else {
-            unknown_count += 1;
+            unmatched_items.push(item);
         }
     }
 
-    let mut out = Vec::with_capacity(batch.len());
-    let mut needs_review = unknown_count > 0;
+    // Safe positional fallback ONLY when ALL items failed ID matching and counts match batch size.
+    let mut positional_fallback_used = false;
+    if by_pos.is_empty() && unmatched_items.len() == batch.len() && !batch.is_empty() {
+        for (pos, item) in unmatched_items.drain(..).enumerate() {
+            by_pos.entry(pos).or_default().push(item);
+        }
+        positional_fallback_used = true;
+    }
 
-    for q in batch {
-        let matches = by_id.get(q.id.as_str());
-        let Some(entries) = matches else {
+    let unknown_count = unmatched_items.len();
+    let mut out = Vec::with_capacity(batch.len());
+    let mut needs_review = unknown_count > 0 || positional_fallback_used;
+
+    for (pos, q) in batch.iter().enumerate() {
+        let Some(entries) = by_pos.get(&pos) else {
             needs_review = true;
             out.push(ValidatedAnswerItem {
                 question_id: q.id.clone(),
@@ -238,6 +839,9 @@ pub fn validate_batch_answers(
 
         let item = entries[0];
         let mut warnings = item.warnings.clone();
+        if positional_fallback_used {
+            warnings.push("ID tự khớp theo thứ tự câu hỏi — hãy đối chiếu lại.".to_string());
+        }
         let explanation = item
             .explanation
             .clone()
@@ -257,21 +861,29 @@ pub fn validate_batch_answers(
             parse_matching_pairs(raw_ans)
         };
 
-        if item
-            .status
-            .as_deref()
-            .is_some_and(|s| s.eq_ignore_ascii_case("ambiguous"))
-        {
+        let is_flagged_uncertain = item.status.as_deref().is_some_and(|s| {
+            s.eq_ignore_ascii_case("ambiguous") || s.eq_ignore_ascii_case("unanswerable")
+        });
+        if is_flagged_uncertain {
             needs_review = true;
+            let display = if !q.choices.is_empty()
+                && let Some(choice) = match_choice(&q.choices, raw_ans)
+            {
+                Some(format!("{}. {}", choice.label, choice.content.as_clean_text()))
+            } else if !raw_ans.is_empty() {
+                Some(raw_ans.to_string())
+            } else {
+                None
+            };
             out.push(ValidatedAnswerItem {
                 question_id: q.id.clone(),
                 question_index: q.index,
-                suggested_choice_id: None,
-                suggested_answer_display: if raw_ans.is_empty() {
-                    None
+                suggested_choice_id: if !q.choices.is_empty() {
+                    match_choice(&q.choices, raw_ans).map(|c| c.id.clone())
                 } else {
-                    Some(raw_ans.to_string())
+                    None
                 },
+                suggested_answer_display: display,
                 explanation,
                 validation_status: ValidationStatus::Ambiguous,
                 pairs,
@@ -307,7 +919,11 @@ pub fn validate_batch_answers(
                 suggested_answer_display: formatted_pairs,
                 explanation,
                 validation_status: if valid {
-                    ValidationStatus::Valid
+                    if positional_fallback_used {
+                        ValidationStatus::Ambiguous
+                    } else {
+                        ValidationStatus::Valid
+                    }
                 } else {
                     ValidationStatus::Missing
                 },
@@ -318,25 +934,7 @@ pub fn validate_batch_answers(
             continue;
         }
 
-        // Map answer to an existing choice (by ID, label A/B/C..., "A.", "A. text", or exact text)
-        let matched = q.choices.iter().find(|c| {
-            let ans_trim = raw_ans.trim();
-            let c_text = c.content.as_clean_text();
-            let c_raw_text = c.content.as_plain_text();
-            let c_trim = c_text.trim();
-            let c_raw_trim = c_raw_text.trim();
-            let lbl_lower = c.label.to_ascii_lowercase();
-            let ans_lower = ans_trim.to_ascii_lowercase();
-            c.id.eq_ignore_ascii_case(ans_trim)
-                || c.label.eq_ignore_ascii_case(ans_trim)
-                || c_trim.eq_ignore_ascii_case(ans_trim)
-                || c_raw_trim.eq_ignore_ascii_case(ans_trim)
-                || ans_lower.starts_with(&format!("{lbl_lower}."))
-                || ans_lower.starts_with(&format!("{lbl_lower})"))
-                || ans_lower == format!("option {lbl_lower}")
-        });
-
-        match matched {
+        match match_choice(&q.choices, raw_ans) {
             Some(choice) => {
                 out.push(ValidatedAnswerItem {
                     question_id: q.id.clone(),
@@ -348,7 +946,11 @@ pub fn validate_batch_answers(
                         choice.content.as_clean_text()
                     )),
                     explanation,
-                    validation_status: ValidationStatus::Valid,
+                    validation_status: if positional_fallback_used {
+                        ValidationStatus::Ambiguous
+                    } else {
+                        ValidationStatus::Valid
+                    },
                     pairs,
                     warnings,
                     reviewed: false,
@@ -381,19 +983,27 @@ pub fn validate_batch_answers(
     (out, needs_review)
 }
 
-/// Incrementally extracts completed `RawAnswerItem` objects from a streamed JSON prefix
-/// so partial answers appear immediately before the full LLM response completes.
+/// Incrementally extracts completed `RawAnswerItem` objects from a streamed or truncated JSON prefix
+/// so partial answers appear immediately before the full LLM response completes (and survive truncation).
 pub fn extract_completed_items_from_stream_prefix(
     acc: &str,
     seen_ids: &mut HashSet<String>,
 ) -> Vec<RawAnswerItem> {
-    let Some(items_pos) = acc.find("\"items\"") else {
+    let arr_start = if let Some(key_pos) = ["\"items\"", "\"answers\"", "\"results\"", "\"questions\""]
+        .iter()
+        .filter_map(|k| acc.find(k))
+        .min()
+    {
+        let Some(rel_arr) = acc[key_pos..].find('[') else {
+            return Vec::new();
+        };
+        key_pos + rel_arr + 1
+    } else if let Some(top_arr) = acc.find('[') {
+        top_arr + 1
+    } else {
         return Vec::new();
     };
-    let Some(rel_arr) = acc[items_pos..].find('[') else {
-        return Vec::new();
-    };
-    let arr_start = items_pos + rel_arr + 1;
+
     let bytes = acc.as_bytes();
     let mut in_str = false;
     let mut escaped = false;
@@ -425,10 +1035,16 @@ pub fn extract_completed_items_from_stream_prefix(
                     depth -= 1;
                     if depth == 0
                         && let Some(start) = obj_start.take()
-                        && let Ok(item) = serde_json::from_str::<RawAnswerItem>(&acc[start..=idx])
-                        && seen_ids.insert(item.question_id.clone())
                     {
-                        out.push(item);
+                        let slice = &acc[start..=idx];
+                        let parsed_val = serde_json::from_str::<Value>(slice)
+                            .or_else(|_| serde_json::from_str::<Value>(&remove_trailing_commas(slice)));
+                        if let Ok(val) = parsed_val
+                            && let Some(item) = parse_raw_item_from_value(&val)
+                            && seen_ids.insert(item.question_id.clone())
+                        {
+                            out.push(item);
+                        }
                     }
                 }
             }
@@ -490,6 +1106,10 @@ pub async fn execute_analysis_job(
         )
         .await;
 
+    let shared_context = params.exam.shared_context_text();
+    let exam_instruction = params.exam.instruction.clone();
+    let game_type = params.exam.game_type;
+
     let batches = build_batches(&params.exam.questions, params.max_batch_chars.max(2000));
     let total_batches = batches.len().max(1);
     let concurrency = params.max_parallel_batches.clamp(1, 4);
@@ -517,6 +1137,8 @@ pub async fn execute_analysis_job(
         let partial_tx = params.partial_tx.clone();
         let job_id = params.job_id;
         let job_id_s = job_id_str.clone();
+        let shared_ctx_b = shared_context.clone();
+        let instruction_b = exam_instruction.clone();
 
         join_set.spawn(async move {
             let _permit = sem.acquire_owned().await.map_err(|_| GenioError::Provider {
@@ -535,7 +1157,14 @@ pub async fn execute_analysis_job(
                 });
             }
 
-            let req = build_prompt_request(&batch, mode, profile.send_raw_media);
+            let req = build_prompt_request_with_context(
+                &batch,
+                mode,
+                profile.send_raw_media,
+                shared_ctx_b.as_deref(),
+                instruction_b.as_deref(),
+                game_type,
+            );
             let (prog_tx, mut prog_rx) = mpsc::channel::<ProviderProgress>(32);
 
             let stream_task = partial_tx.clone().map(|ptx| {
@@ -543,6 +1172,11 @@ pub async fn execute_analysis_job(
                 tokio::spawn(async move {
                     let mut acc = String::new();
                     let mut seen_ids = HashSet::new();
+                    let exact_map: HashMap<&str, usize> = batch_for_stream
+                        .iter()
+                        .enumerate()
+                        .map(|(i, q)| (q.id.as_str(), i))
+                        .collect();
                     while let Some(prog) = prog_rx.recv().await {
                         if let Some(delta) = prog.text_delta {
                             acc.push_str(&delta);
@@ -552,15 +1186,13 @@ pub async fn execute_analysis_job(
                                 let normalized_raw: Vec<RawAnswerItem> = raw_items
                                     .into_iter()
                                     .filter_map(|mut r| {
-                                        let qid = r.question_id.trim().trim_start_matches('#');
-                                        if let Some(q) = batch_for_stream.iter().find(|q| {
-                                            q.id == qid || (q.index + 1).to_string() == qid
-                                        }) {
-                                            r.question_id = q.id.clone();
-                                            Some(r)
-                                        } else {
-                                            None
-                                        }
+                                        let pos = resolve_question_index_for_item(
+                                            &r.question_id,
+                                            &batch_for_stream,
+                                            &exact_map,
+                                        )?;
+                                        r.question_id = batch_for_stream[pos].id.clone();
+                                        Some(r)
                                     })
                                     .collect();
                                 let matched_qs: Vec<Question> = normalized_raw
@@ -597,30 +1229,38 @@ pub async fn execute_analysis_job(
 
             let parsed = match parse_model_answer_set(&resp.text) {
                 Ok(p) => Ok(p),
-                Err(parse_err) if repair_malformed => {
+                Err(parse_err) => {
+                    let preview: String = redact_text(&resp.text).chars().take(180).collect();
                     logs.push(
                         LogLevel::Warn,
                         "AI",
-                        Some(job_id_s),
-                        "Output malformed, attempting single repair call",
+                        Some(job_id_s.clone()),
+                        &format!(
+                            "Batch {b_idx} parse error (len={}, repair={repair_malformed}): {preview}",
+                            resp.text.len()
+                        ),
                     );
-                    let repair_req = ProviderRequest {
-                        system_prompt: "Convert to STRICT valid JSON: {\"schema_version\":1,\"items\":[{\"question_id\":\"...\",\"suggested_answer\":\"...\",\"explanation\":\"...\",\"status\":\"answered\",\"warnings\":[]}]}".to_string(),
-                        user_prompt: resp.text.clone(),
-                        questions_json: "[]".to_string(),
-                        expect_json: true,
-                    };
-                    let (ptx, _prx) = mpsc::channel(4);
-                    match router
-                        .generate(&profile, &secrets, repair_req, cancel.clone(), ptx)
-                        .await
-                        .and_then(|r2| parse_model_answer_set(&r2.text))
-                    {
-                        Ok(repaired) => Ok(repaired),
-                        Err(_) => Err(parse_err),
+                    if repair_malformed {
+                        let repair_req = ProviderRequest {
+                            system_prompt: "Convert the user text into STRICT valid JSON matching the schema: {\"schema_version\":1,\"items\":[{\"question_id\":\"<id>\",\"suggested_answer\":\"<answer>\",\"explanation\":\"<short text>\",\"status\":\"answered\",\"warnings\":[]}]}".to_string(),
+                            user_prompt: resp.text.clone(),
+                            questions_json: "[]".to_string(),
+                            expect_json: true,
+                            response_schema_json: Some(answer_response_schema_json()),
+                        };
+                        let (ptx, _prx) = mpsc::channel(4);
+                        match router
+                            .generate(&profile, &secrets, repair_req, cancel.clone(), ptx)
+                            .await
+                            .and_then(|r2| parse_model_answer_set(&r2.text))
+                        {
+                            Ok(repaired) => Ok(repaired),
+                            Err(_) => Err(parse_err),
+                        }
+                    } else {
+                        Err(parse_err)
                     }
                 }
-                Err(parse_err) => Err(parse_err),
             };
 
             let (validated, batch_needs_review) = match parsed {
@@ -807,7 +1447,7 @@ pub async fn execute_analysis_job(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use genio_domain::{Choice, ContentBlock, SafeMetadata};
+    use genio_domain::{ContentBlock, SafeMetadata};
 
     fn sample_questions() -> Vec<Question> {
         vec![
@@ -878,7 +1518,7 @@ mod tests {
         assert_eq!(validated[0].validation_status, ValidationStatus::Valid);
         assert_eq!(validated[1].validation_status, ValidationStatus::Missing);
 
-        // Invalid choice
+        // Invalid choice & duplicate ID
         let raw_bad_choice = r#"{"schema_version":1,"items":[
             {"question_id":"9001","suggested_answer":"Z","explanation":"no"},
             {"question_id":"9002","suggested_answer":"B","explanation":"ok"},
@@ -892,10 +1532,119 @@ mod tests {
     }
 
     #[test]
-    fn batch_builder_splits_by_character_budget() {
+    fn tolerates_real_world_llm_json_quirks_and_truncation() {
+        let qs = sample_questions();
+
+        // Missing schema_version, numeric question_id, null pairs, string warnings, trailing comma
+        let quirky = r#"{
+            "answers": [
+                {"id": 9001, "answer": "Đáp án: B", "reason": "Thủ đô Pháp là Paris.", "pairs": null, "warnings": "minor note",},
+                {"questionId": "2", "correct_answer": "(B) 4.", "explanation": "2+2=4", "warnings": null}
+            ],
+        }"#;
+        let parsed = parse_model_answer_set(quirky).unwrap();
+        assert_eq!(parsed.items.len(), 2);
+        let (validated, needs_review) = validate_batch_answers(&qs, &parsed, AnalysisMode::Explain);
+        assert!(!needs_review);
+        assert_eq!(validated[0].validation_status, ValidationStatus::Valid);
+        assert_eq!(
+            validated[0].suggested_answer_display.as_deref(),
+            Some("B. Paris")
+        );
+        assert_eq!(validated[1].validation_status, ValidationStatus::Valid);
+        assert_eq!(
+            validated[1].suggested_answer_display.as_deref(),
+            Some("B. 4")
+        );
+
+        // Top-level array + truncated second item still salvages item 1!
+        let truncated = r#"[{"question_id": 9001, "suggested_answer": "Paris.", "explanation": "OK"}, {"question_id": 9002, "suggested_ans"#;
+        let salvaged = parse_model_answer_set(truncated).unwrap();
+        assert_eq!(salvaged.items.len(), 1);
+        assert_eq!(salvaged.items[0].question_id, "9001");
+        let (v_salvaged, nr_salvaged) =
+            validate_batch_answers(&qs, &salvaged, AnalysisMode::QuickAnswer);
+        assert!(nr_salvaged);
+        assert_eq!(v_salvaged[0].validation_status, ValidationStatus::Valid);
+        assert_eq!(v_salvaged[1].validation_status, ValidationStatus::Missing);
+    }
+
+    #[test]
+    fn choice_matching_prefers_exact_text_over_ambiguous_prefix_and_embeds_shared_passage() {
+        let qs = vec![Question {
+            id: "1573058".into(),
+            index: 0,
+            kind: Some("10".into()),
+            format: Some(9),
+            description: None,
+            prompt: ContentBlock::PlainText("What time does school start?".into()),
+            media: vec![],
+            choices: vec![
+                Choice {
+                    id: "101".into(),
+                    label: "A".into(),
+                    content: ContentBlock::PlainText("7:00 P.M.".into()),
+                },
+                Choice {
+                    id: "102".into(),
+                    label: "B".into(),
+                    content: ContentBlock::PlainText("A.M.".into()),
+                },
+            ],
+            points: Some(10.0),
+            source_metadata: SafeMetadata::default(),
+        }];
+
+        // "A.M." must match choice B ("A.M."), NOT choice A via "A." prefix!
+        let parsed = parse_model_answer_set(
+            r#"{"items":[{"question_id":"1573058","suggested_answer":"A.M.","explanation":"Buổi sáng"}]}"#,
+        )
+        .unwrap();
+        let (validated, nr) = validate_batch_answers(&qs, &parsed, AnalysisMode::QuickAnswer);
+        assert!(!nr);
+        assert_eq!(validated[0].suggested_choice_id.as_deref(), Some("102"));
+
+        let req = build_prompt_request_with_context(
+            &qs,
+            AnalysisMode::Explain,
+            false,
+            Some("Researchers recently gave 1,000 people a questionnaire..."),
+            Some("Choose A, B, C or D."),
+            Some(1),
+        );
+        assert!(req.user_prompt.contains("SHARED READING PASSAGE"));
+        assert!(
+            req.user_prompt
+                .contains("Researchers recently gave 1,000 people")
+        );
+        assert!(req.response_schema_json.is_some());
+    }
+
+    #[test]
+    fn batch_builder_splits_by_character_budget_and_max_questions() {
         let qs = sample_questions();
         let batches = build_batches(&qs, 10); // tiny budget forces 1 per batch
         assert_eq!(batches.len(), 2);
+
+        let many: Vec<Question> = (0..32)
+            .map(|i| Question {
+                id: format!("q{i}"),
+                index: i,
+                kind: Some("10".into()),
+                format: None,
+                description: None,
+                prompt: ContentBlock::PlainText("Hi?".into()),
+                media: vec![],
+                choices: vec![],
+                points: None,
+                source_metadata: SafeMetadata::default(),
+            })
+            .collect();
+        let capped = build_batches(&many, 200_000);
+        assert_eq!(capped.len(), 3);
+        assert_eq!(capped[0].len(), 15);
+        assert_eq!(capped[1].len(), 15);
+        assert_eq!(capped[2].len(), 2);
     }
 
     #[test]

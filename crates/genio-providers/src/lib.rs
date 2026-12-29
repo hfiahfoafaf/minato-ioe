@@ -211,6 +211,7 @@ mod tests {
                     user_prompt: "usr".into(),
                     questions_json: "[]".into(),
                     expect_json: true,
+                    response_schema_json: None,
                 },
                 CancellationToken::new(),
                 tx.clone(),
@@ -240,6 +241,7 @@ mod tests {
                     user_prompt: "usr".into(),
                     questions_json: "[]".into(),
                     expect_json: false,
+                    response_schema_json: None,
                 },
                 CancellationToken::new(),
                 tx.clone(),
@@ -271,6 +273,7 @@ mod tests {
                     user_prompt: "hello".into(),
                     questions_json: "[]".into(),
                     expect_json: false,
+                    response_schema_json: None,
                 },
                 CancellationToken::new(),
                 tx,
@@ -323,6 +326,7 @@ mod tests {
                     user_prompt: "u".into(),
                     questions_json: "[]".into(),
                     expect_json: false,
+                    response_schema_json: None,
                 },
                 CancellationToken::new(),
                 tx.clone(),
@@ -344,6 +348,7 @@ mod tests {
                     user_prompt: "u".into(),
                     questions_json: "[]".into(),
                     expect_json: false,
+                    response_schema_json: None,
                 },
                 CancellationToken::new(),
                 tx,
@@ -448,6 +453,7 @@ mod tests {
             user_prompt: "u".into(),
             questions_json: "[]".into(),
             expect_json: false,
+            response_schema_json: None,
         };
 
         // 400, 403, 404 do not retry
@@ -612,5 +618,64 @@ mod tests {
                 .code,
             "CANCELLED"
         );
+    }
+
+    #[tokio::test]
+    async fn gemini_sends_response_schema_and_falls_back_on_http_400() {
+        let saw_schema_first = Arc::new(AtomicBool::new(false));
+        let saw_schema_clone = saw_schema_first.clone();
+        let base = spawn_mock_http(move |req, _| {
+            if req.contains("responseSchema") {
+                saw_schema_clone.store(true, Ordering::SeqCst);
+                (
+                    400,
+                    String::new(),
+                    r#"{"error":{"message":"responseSchema unsupported"}}"#.into(),
+                )
+            } else {
+                (
+                    200,
+                    String::new(),
+                    r#"{"candidates":[{"content":{"parts":[{"text":"{\"schema_version\":1,\"items\":[]}"}]}}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":5,"totalTokenCount":15},"modelVersion":"gemini-3.5-flash-lite"}"#.into(),
+                )
+            }
+        })
+        .await;
+
+        let secrets: Arc<dyn SecretStore> = Arc::new(InMemorySecretStore::new());
+        secrets.set("ref/g", SecretString::new("secret-g")).unwrap();
+        let router = ProviderRouter::new(3, 5).unwrap();
+        let (tx, _rx) = mpsc::channel(8);
+
+        let mut gem = ProviderProfile {
+            id: "g-schema".into(),
+            kind: ProviderKind::GeminiNative,
+            base_url: base,
+            allow_insecure_http: true,
+            secret_ref: Some("ref/g".into()),
+            stream_format: StreamFormat::Sse,
+            ..Default::default()
+        };
+        gem.max_retries = 0;
+
+        let res = router
+            .generate(
+                &gem,
+                &secrets,
+                ProviderRequest {
+                    system_prompt: "sys".into(),
+                    user_prompt: "usr".into(),
+                    questions_json: "[]".into(),
+                    expect_json: true,
+                    response_schema_json: Some(r#"{"type":"OBJECT"}"#.into()),
+                },
+                CancellationToken::new(),
+                tx,
+            )
+            .await
+            .unwrap();
+        assert!(saw_schema_first.load(Ordering::SeqCst));
+        assert!(res.text.contains("schema_version"));
+        assert_eq!(res.usage.and_then(|u| u.total_tokens), Some(15));
     }
 }

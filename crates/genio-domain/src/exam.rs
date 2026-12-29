@@ -94,7 +94,9 @@ impl ContentBlock {
 }
 
 pub fn decode_common_entities(s: &str) -> String {
-    s.replace("&nbsp;", " ")
+    let named = s
+        .replace("&nbsp;", " ")
+        .replace("&NBSP;", " ")
         .replace("&amp;", "&")
         .replace("&lt;", "<")
         .replace("&gt;", ">")
@@ -107,35 +109,90 @@ pub fn decode_common_entities(s: &str) -> String {
         .replace("&ldquo;", "\"")
         .replace("&hellip;", "...")
         .replace("&ndash;", "-")
-        .replace("&mdash;", "—")
+        .replace("&mdash;", "—");
+    decode_numeric_entities(&named)
+}
+
+fn decode_numeric_entities(input: &str) -> String {
+    if !input.contains("&#") {
+        return input.to_string();
+    }
+    let mut out = String::with_capacity(input.len());
+    let bytes = input.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'&'
+            && i + 2 < bytes.len()
+            && bytes[i + 1] == b'#'
+            && let Some(rel_semi) = input[i + 2..].find(';')
+            && (1..=8).contains(&rel_semi)
+        {
+            let body = &input[i + 2..i + 2 + rel_semi];
+            let code_opt = if let Some(hex_digits) =
+                body.strip_prefix('x').or_else(|| body.strip_prefix('X'))
+            {
+                u32::from_str_radix(hex_digits, 16).ok()
+            } else {
+                body.parse::<u32>().ok()
+            };
+            if let Some(code) = code_opt
+                && let Some(ch) = char::from_u32(code)
+            {
+                if code == 160 {
+                    out.push(' ');
+                } else {
+                    out.push(ch);
+                }
+                i += 2 + rel_semi + 1;
+                continue;
+            }
+        }
+        let ch = input[i..].chars().next().unwrap_or('\0');
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
 }
 
 pub fn clean_html_to_readable_text(raw: &str) -> String {
-    let mut s = raw
-        .replace("<br/>", "\n")
-        .replace("<br />", "\n")
-        .replace("<br>", "\n")
-        .replace("<BR>", "\n")
-        .replace("</p>", "\n")
-        .replace("</div>", "\n")
-        .replace("<u>", "【")
-        .replace("</u>", "】")
-        .replace("<U>", "【")
-        .replace("</U>", "】");
+    let mut out = String::with_capacity(raw.len());
+    let bytes = raw.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'<'
+            && let Some(rel_end) = raw[i..].find('>')
+        {
+            let tag_inner = raw[i + 1..i + rel_end].trim();
+            let lower = tag_inner.to_ascii_lowercase();
+            let tag_name = lower
+                .trim_start_matches('/')
+                .split(|c: char| c.is_whitespace() || c == '/')
+                .next()
+                .unwrap_or("");
+            let is_closing = lower.starts_with('/');
 
-    // Strip remaining HTML tags safely while keeping their inner text
-    let mut out = String::with_capacity(s.len());
-    let mut in_tag = false;
-    for ch in s.chars() {
-        match ch {
-            '<' => in_tag = true,
-            '>' => in_tag = false,
-            _ if !in_tag => out.push(ch),
-            _ => {}
+            if !is_closing && tag_name == "u" {
+                out.push('【');
+            } else if is_closing && tag_name == "u" {
+                out.push('】');
+            } else if tag_name == "br"
+                || (is_closing && matches!(tag_name, "p" | "div" | "li" | "tr" | "h1" | "h2" | "h3" | "h4"))
+            {
+                out.push('\n');
+            } else if !is_closing && tag_name == "li" {
+                out.push_str("\n- ");
+            }
+            i += rel_end + 1;
+            continue;
         }
+        let ch = raw[i..].chars().next().unwrap_or('\0');
+        out.push(ch);
+        i += ch.len_utf8();
     }
-    s = decode_common_entities(&out);
-    s.lines()
+
+    let decoded = decode_common_entities(&out);
+    decoded
+        .lines()
         .map(|l| l.split_whitespace().collect::<Vec<_>>().join(" "))
         .filter(|l| !l.is_empty())
         .collect::<Vec<_>>()
@@ -232,10 +289,37 @@ pub struct ExamSnapshot {
     pub captured_at: DateTime<Utc>,
     pub source_exam_id: Option<String>,
     pub title: Option<String>,
+    #[serde(default)]
+    pub shared_context: Option<ContentBlock>,
+    #[serde(default)]
+    pub shared_media: Vec<MediaReference>,
+    #[serde(default)]
+    pub game_type: Option<i64>,
+    #[serde(default)]
+    pub instruction: Option<String>,
     pub questions: Vec<Question>,
     pub warnings: Vec<ParseWarning>,
     pub payload_hash: String,
     pub schema_fingerprint: String,
+}
+
+impl ExamSnapshot {
+    /// Returns the shared reading passage / shared text context if present and non-empty.
+    pub fn shared_context_text(&self) -> Option<String> {
+        let block = self.shared_context.as_ref()?;
+        let txt = match block {
+            ContentBlock::Media(_) => return None,
+            other => other.as_clean_text(),
+        };
+        let trimmed = txt.trim();
+        if trimmed.is_empty()
+            || matches!(trimmed, "[🔊 Audio]" | "[🖼 Image]" | "[🎬 Video]")
+        {
+            None
+        } else {
+            Some(trimmed.to_string())
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

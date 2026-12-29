@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::provider::ProviderProfile;
 
-pub const CURRENT_CONFIG_VERSION: u32 = 6;
+pub const CURRENT_CONFIG_VERSION: u32 = 7;
 
 fn default_true() -> bool {
     true
@@ -174,6 +174,7 @@ pub struct AnalysisSectionConfig {
     pub default_mode: AnalysisMode,
     pub max_batch_input_mb: usize,
     pub max_batch_chars: usize,
+    #[serde(default = "default_true")]
     pub repair_malformed_output: bool,
 }
 
@@ -183,7 +184,7 @@ impl Default for AnalysisSectionConfig {
             default_mode: AnalysisMode::Explain,
             max_batch_input_mb: 2,
             max_batch_chars: 24_000,
-            repair_malformed_output: false,
+            repair_malformed_output: true,
         }
     }
 }

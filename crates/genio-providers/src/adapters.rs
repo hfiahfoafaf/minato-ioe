@@ -306,10 +306,12 @@ impl StandardHttpProvider {
         let p = &resolved.profile;
         let max_attempts = p.max_retries.saturating_add(1);
         let mut attempt = 0u32;
+        let mut active_req = req.clone();
+        let mut retried_without_schema = false;
 
         loop {
             attempt += 1;
-            let (method, url, headers, body) = self.build_request_parts(resolved, req)?;
+            let (method, url, headers, body) = self.build_request_parts(resolved, &active_req)?;
 
             let start = Instant::now();
             let mut builder = self
@@ -379,6 +381,19 @@ impl StandardHttpProvider {
                 return Ok((status.as_u16(), duration_ms, bytes));
             }
 
+            // If a Gemini gateway/model rejects `responseSchema` with HTTP 400,
+            // transparently retry once keeping `responseMimeType: application/json`.
+            if status == StatusCode::BAD_REQUEST
+                && p.kind == ProviderKind::GeminiNative
+                && active_req.response_schema_json.is_some()
+                && !retried_without_schema
+            {
+                retried_without_schema = true;
+                active_req.response_schema_json = None;
+                attempt = attempt.saturating_sub(1);
+                continue;
+            }
+
             let retryable = matches!(
                 status,
                 StatusCode::REQUEST_TIMEOUT
@@ -417,7 +432,7 @@ impl AiProvider for StandardHttpProvider {
             ProviderKind::GeminiNative => ProviderCapabilities {
                 streaming: true,
                 json_mode: true,
-                json_schema: false,
+                json_schema: true,
                 model_listing: false,
                 usage_reporting: true,
                 image_input: false,
@@ -454,6 +469,7 @@ impl AiProvider for StandardHttpProvider {
             user_prompt: "Reply OK".to_string(),
             questions_json: "[]".to_string(),
             expect_json: false,
+            response_schema_json: None,
         };
 
         let started = Instant::now();
@@ -532,6 +548,11 @@ fn build_provider_body(p: &ProviderProfile, req: &ProviderRequest) -> Result<Val
             }
             if req.expect_json {
                 gen_cfg.insert("responseMimeType".into(), json!("application/json"));
+                if let Some(ref schema_str) = req.response_schema_json
+                    && let Ok(schema_val) = serde_json::from_str::<Value>(schema_str)
+                {
+                    gen_cfg.insert("responseSchema".into(), schema_val);
+                }
                 let m = p.model.to_ascii_lowercase();
                 if m.contains("2.5") && !m.contains("pro") {
                     gen_cfg.insert("thinkingConfig".into(), json!({ "thinkingBudget": 0 }));
@@ -629,6 +650,7 @@ fn extract_sse_response(
     let mut last_usage = None;
     let mut last_model = None;
     let mut saw_done = false;
+    let mut saw_data_line = false;
 
     for line in raw.lines() {
         let trimmed = line.trim();
@@ -638,6 +660,7 @@ fn extract_sse_response(
         let Some(payload) = trimmed.strip_prefix("data:") else {
             continue;
         };
+        saw_data_line = true;
         let payload = payload.trim();
         if payload == "[DONE]" {
             saw_done = true;
@@ -653,12 +676,25 @@ fn extract_sse_response(
         if let Some(chunk_text) = extract_stream_delta_text(p, &val) {
             out.push_str(&chunk_text);
         }
-        if let Some(u) = extract_usage(&val) {
+        if let Some(u) = extract_usage(&val).or_else(|| extract_gemini_usage(&val)) {
             last_usage = Some(u);
         }
-        if let Some(m) = val.get("model").and_then(Value::as_str) {
+        if let Some(m) = val
+            .get("model")
+            .or_else(|| val.get("modelVersion"))
+            .and_then(Value::as_str)
+        {
             last_model = Some(m.to_string());
         }
+    }
+
+    // Fallback: if an endpoint ignored SSE negotiation and returned a single JSON payload.
+    if !saw_data_line
+        && raw.trim_start().starts_with('{')
+        && let Ok(val) = serde_json::from_slice::<Value>(bytes)
+        && let Ok(single) = extract_single_json_value(p, &val)
+    {
+        return Ok(single);
     }
 
     if out.is_empty() && !saw_done {
@@ -761,6 +797,14 @@ fn extract_usage(val: &Value) -> Option<TokenUsage> {
         input_tokens: u.get("prompt_tokens").and_then(Value::as_u64),
         output_tokens: u.get("completion_tokens").and_then(Value::as_u64),
         total_tokens: u.get("total_tokens").and_then(Value::as_u64),
+    })
+}
+
+fn extract_gemini_usage(val: &Value) -> Option<TokenUsage> {
+    val.get("usageMetadata").map(|u| TokenUsage {
+        input_tokens: u.get("promptTokenCount").and_then(Value::as_u64),
+        output_tokens: u.get("candidatesTokenCount").and_then(Value::as_u64),
+        total_tokens: u.get("totalTokenCount").and_then(Value::as_u64),
     })
 }
 

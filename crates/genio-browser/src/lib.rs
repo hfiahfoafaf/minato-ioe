@@ -45,6 +45,8 @@ pub struct BrowserPopupItem {
     pub prompt: String,
     pub answer: String,
     pub note: String,
+    #[serde(default)]
+    pub warning: String,
     pub valid: bool,
     #[serde(default)]
     pub kind_label: String,
@@ -65,6 +67,8 @@ pub struct BrowserPopupState {
     pub title: String,
     pub subtitle: String,
     #[serde(default)]
+    pub shared_passage: String,
+    #[serde(default)]
     pub progress_pct: u8,
     pub items: Vec<BrowserPopupItem>,
 }
@@ -76,6 +80,7 @@ impl Default for BrowserPopupState {
             status: "listening".to_string(),
             title: "Minato IOE".to_string(),
             subtitle: "Đang tự lắng nghe IOE — vào bài thi để tự giải".to_string(),
+            shared_passage: String::new(),
             progress_pct: 0,
             items: Vec::new(),
         }
@@ -332,9 +337,14 @@ pub fn is_target_response_url(url_str: &str, allowed_domains: &[String]) -> bool
     }
     let path_lower = parsed.path().to_ascii_lowercase();
     if path_lower.contains("answercheck")
+        || path_lower.contains("checkanswer")
+        || path_lower.contains("sendanswer")
         || path_lower.contains("finishgame")
         || path_lower.contains("saveresult")
         || path_lower.contains("submit")
+        || path_lower.contains("heartbeat")
+        || path_lower.contains("analytics")
+        || path_lower.contains("tracking")
     {
         return false;
     }
@@ -343,11 +353,22 @@ pub fn is_target_response_url(url_str: &str, allowed_domains: &[String]) -> bool
         || path_lower.contains("getthithuinfo")
         || path_lower.contains("getexam")
         || path_lower.contains("getquestion")
+        || path_lower.contains("getlistquestion")
         || path_lower.contains("startgame")
         || path_lower.contains("startexam")
         || path_lower.contains("getexercise")
         || path_lower.contains("getgamedata")
         || path_lower.contains("examinfo")
+        || path_lower.contains("gameinfo")
+        || path_lower.contains("examdetail")
+        || path_lower.contains("gamedetail")
+        || path_lower.contains("getround")
+        || path_lower.contains("gettest")
+        || path_lower.contains("getbaithi")
+        || path_lower.contains("loadexam")
+        || path_lower.contains("loadgame")
+        || path_lower.contains("getpractice")
+        || path_lower.contains("getmock")
 }
 
 fn should_capture_response(params: &Value, allowed_domains: &[String]) -> Option<(String, String)> {
@@ -1160,6 +1181,25 @@ where
                         }
                     }
                 }
+                "Page.navigatedWithinDocument" if config.popup_enabled => {
+                    if let Some(new_url) = params.get("url").and_then(Value::as_str) {
+                        page_sessions.insert(session_id.clone(), new_url.to_string());
+                        if is_allowed_page_url(new_url, &config.allowed_domains) {
+                            let state_opt = popup_rx.borrow().clone();
+                            if state_opt.is_some() {
+                                let expr = build_popup_eval_expr(state_opt.as_ref());
+                                send_cdp_cmd(
+                                    &mut ws,
+                                    &mut next_cmd_id,
+                                    Some(session_id.as_str()),
+                                    "Runtime.evaluate",
+                                    json!({ "expression": expr, "silent": true }),
+                                )
+                                .await;
+                            }
+                        }
+                    }
+                }
                 "Page.loadEventFired" | "Page.domContentLoaded" if config.popup_enabled => {
                     if let Some(u) = page_sessions.get(&session_id)
                         && is_allowed_page_url(u, &config.allowed_domains)
@@ -1376,8 +1416,20 @@ mod tests {
             "https://ioe.vn/api/GetInfo?v=1",
             &allowed
         ));
+        assert!(is_target_response_url(
+            "https://api-edu.go.vn/ioe-service/v2/game/getListQuestion",
+            &allowed
+        ));
+        assert!(is_target_response_url(
+            "https://api-edu.go.vn/ioe-service/v2/round/getround",
+            &allowed
+        ));
         assert!(!is_target_response_url(
             "https://api-edu.go.vn/ioe-service/v2/game/answercheck",
+            &allowed
+        ));
+        assert!(!is_target_response_url(
+            "https://api-edu.go.vn/ioe-service/v2/game/sendAnswer",
             &allowed
         ));
         assert!(!is_target_response_url(
@@ -1636,6 +1688,7 @@ mod tests {
             status: "ready".into(),
             title: "Thành phố xanh".into(),
             subtitle: "1/1 hợp lệ • 210 ms".into(),
+            shared_passage: String::new(),
             progress_pct: 100,
             items: vec![BrowserPopupItem {
                 question_id: "q-1".into(),
