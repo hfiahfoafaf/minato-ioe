@@ -562,9 +562,9 @@ where
                         && let Some(url) = params.get("url").and_then(Value::as_str)
                     {
                         let allowed_page = is_allowed_page_url(url, &config.allowed_domains);
-                        if contexts.contains_key(ctx_id) {
-                            contexts.insert(ctx_id.to_string(), url.to_string());
-                        } else if allowed_page && params.get("parent").is_none_or(Value::is_null) {
+                        if contexts.contains_key(ctx_id)
+                            || (allowed_page && params.get("parent").is_none_or(Value::is_null))
+                        {
                             contexts.insert(ctx_id.to_string(), url.to_string());
                         }
                         if config.popup_enabled && allowed_page && contexts.contains_key(ctx_id) {
