@@ -1681,7 +1681,10 @@ mod tests {
             .unwrap();
 
         let loaded = store.load_exam_snapshot(exam_id).await.unwrap().unwrap();
-        assert_eq!(loaded.shared_context_text().as_deref(), Some("Passage body"));
+        assert_eq!(
+            loaded.shared_context_text().as_deref(),
+            Some("Passage body")
+        );
 
         // Save a broken needs_review result; cache lookup by hash must NOT return it
         store

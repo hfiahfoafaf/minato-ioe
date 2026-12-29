@@ -223,7 +223,8 @@ pub fn build_prompt_request_with_context(
         user_prompt.push_str("\n\n");
     }
     if let Some(ctx) = shared_context.map(str::trim).filter(|s| !s.is_empty()) {
-        user_prompt.push_str("SHARED READING PASSAGE / CONTEXT (applies to all questions below):\n");
+        user_prompt
+            .push_str("SHARED READING PASSAGE / CONTEXT (applies to all questions below):\n");
         user_prompt.push_str(ctx);
         user_prompt.push_str("\n\n");
     }
@@ -306,10 +307,8 @@ pub fn parse_model_answer_set(raw_text: &str) -> Result<ParsedAnswerSet, GenioEr
 fn parse_answer_set_from_value(val: &Value) -> Option<ParsedAnswerSet> {
     match val {
         Value::Array(arr) => {
-            let items: Vec<RawAnswerItem> = arr
-                .iter()
-                .filter_map(parse_raw_item_from_value)
-                .collect();
+            let items: Vec<RawAnswerItem> =
+                arr.iter().filter_map(parse_raw_item_from_value).collect();
             if items.is_empty() && !arr.is_empty() {
                 return None;
             }
@@ -327,10 +326,8 @@ fn parse_answer_set_from_value(val: &Value) -> Option<ParsedAnswerSet> {
 
             for key in ["items", "answers", "results", "questions", "output"] {
                 if let Some(arr) = map.get(key).and_then(Value::as_array) {
-                    let items: Vec<RawAnswerItem> = arr
-                        .iter()
-                        .filter_map(parse_raw_item_from_value)
-                        .collect();
+                    let items: Vec<RawAnswerItem> =
+                        arr.iter().filter_map(parse_raw_item_from_value).collect();
                     if !items.is_empty() || arr.is_empty() {
                         return Some(ParsedAnswerSet {
                             schema_version,
@@ -381,10 +378,7 @@ fn value_to_answer_string(v: &Value) -> Option<String> {
         Value::Bool(b) => Some(if *b { "True" } else { "False" }.to_string()),
         Value::Number(n) => Some(n.to_string()),
         Value::Array(arr) => {
-            let parts: Vec<String> = arr
-                .iter()
-                .filter_map(value_to_answer_string)
-                .collect();
+            let parts: Vec<String> = arr.iter().filter_map(value_to_answer_string).collect();
             if parts.is_empty() {
                 None
             } else {
@@ -446,10 +440,7 @@ fn parse_pairs_from_value(v: Option<&Value>) -> Vec<MatchingPair> {
 
 fn parse_warnings_from_value(v: Option<&Value>) -> Vec<String> {
     match v {
-        Some(Value::Array(arr)) => arr
-            .iter()
-            .filter_map(value_to_answer_string)
-            .collect(),
+        Some(Value::Array(arr)) => arr.iter().filter_map(value_to_answer_string).collect(),
         Some(Value::String(s)) if !s.trim().is_empty() => vec![s.trim().to_string()],
         _ => Vec::new(),
     }
@@ -492,9 +483,7 @@ fn parse_raw_item_from_value(val: &Value) -> Option<RawAnswerItem> {
             .or_else(|| obj.get("matches")),
     );
 
-    let warnings = parse_warnings_from_value(
-        obj.get("warnings").or_else(|| obj.get("warning")),
-    );
+    let warnings = parse_warnings_from_value(obj.get("warnings").or_else(|| obj.get("warning")));
 
     Some(RawAnswerItem {
         question_id,
@@ -779,7 +768,8 @@ pub fn validate_batch_answers(
     let mut unmatched_items: Vec<&RawAnswerItem> = Vec::new();
 
     for item in &parsed.items {
-        if let Some(pos) = resolve_question_index_for_item(&item.question_id, batch, &exact_id_to_pos)
+        if let Some(pos) =
+            resolve_question_index_for_item(&item.question_id, batch, &exact_id_to_pos)
         {
             by_pos.entry(pos).or_default().push(item);
         } else {
@@ -869,7 +859,11 @@ pub fn validate_batch_answers(
             let display = if !q.choices.is_empty()
                 && let Some(choice) = match_choice(&q.choices, raw_ans)
             {
-                Some(format!("{}. {}", choice.label, choice.content.as_clean_text()))
+                Some(format!(
+                    "{}. {}",
+                    choice.label,
+                    choice.content.as_clean_text()
+                ))
             } else if !raw_ans.is_empty() {
                 Some(raw_ans.to_string())
             } else {
@@ -989,10 +983,11 @@ pub fn extract_completed_items_from_stream_prefix(
     acc: &str,
     seen_ids: &mut HashSet<String>,
 ) -> Vec<RawAnswerItem> {
-    let arr_start = if let Some(key_pos) = ["\"items\"", "\"answers\"", "\"results\"", "\"questions\""]
-        .iter()
-        .filter_map(|k| acc.find(k))
-        .min()
+    let arr_start = if let Some(key_pos) =
+        ["\"items\"", "\"answers\"", "\"results\"", "\"questions\""]
+            .iter()
+            .filter_map(|k| acc.find(k))
+            .min()
     {
         let Some(rel_arr) = acc[key_pos..].find('[') else {
             return Vec::new();
@@ -1037,8 +1032,9 @@ pub fn extract_completed_items_from_stream_prefix(
                         && let Some(start) = obj_start.take()
                     {
                         let slice = &acc[start..=idx];
-                        let parsed_val = serde_json::from_str::<Value>(slice)
-                            .or_else(|_| serde_json::from_str::<Value>(&remove_trailing_commas(slice)));
+                        let parsed_val = serde_json::from_str::<Value>(slice).or_else(|_| {
+                            serde_json::from_str::<Value>(&remove_trailing_commas(slice))
+                        });
                         if let Ok(val) = parsed_val
                             && let Some(item) = parse_raw_item_from_value(&val)
                             && seen_ids.insert(item.question_id.clone())

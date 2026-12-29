@@ -603,9 +603,8 @@ where
                                 .await;
                         pending_bodies.insert(cmd_id, clean_url);
                     } else if let Some(ref cid) = collector_id
-                        && let Some(req_id) = params
-                            .pointer("/request/request")
-                            .and_then(Value::as_str)
+                        && let Some(req_id) =
+                            params.pointer("/request/request").and_then(Value::as_str)
                     {
                         // Release non-target responses immediately so Firefox's collector buffer
                         // never fills up across long multi-round IOE sessions.

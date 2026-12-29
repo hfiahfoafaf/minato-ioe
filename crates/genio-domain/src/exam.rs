@@ -176,7 +176,11 @@ pub fn clean_html_to_readable_text(raw: &str) -> String {
             } else if is_closing && tag_name == "u" {
                 out.push('】');
             } else if tag_name == "br"
-                || (is_closing && matches!(tag_name, "p" | "div" | "li" | "tr" | "h1" | "h2" | "h3" | "h4"))
+                || (is_closing
+                    && matches!(
+                        tag_name,
+                        "p" | "div" | "li" | "tr" | "h1" | "h2" | "h3" | "h4"
+                    ))
             {
                 out.push('\n');
             } else if !is_closing && tag_name == "li" {
@@ -312,8 +316,7 @@ impl ExamSnapshot {
             other => other.as_clean_text(),
         };
         let trimmed = txt.trim();
-        if trimmed.is_empty()
-            || matches!(trimmed, "[🔊 Audio]" | "[🖼 Image]" | "[🎬 Video]")
+        if trimmed.is_empty() || matches!(trimmed, "[🔊 Audio]" | "[🖼 Image]" | "[🎬 Video]")
         {
             None
         } else {

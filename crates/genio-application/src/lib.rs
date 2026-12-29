@@ -1307,9 +1307,7 @@ impl AppController {
                                     subtitle:
                                         "Đã bắt đề nhưng chưa cấu hình AI key trong Minato IOE."
                                             .to_string(),
-                                    shared_passage: exam
-                                        .shared_context_text()
-                                        .unwrap_or_default(),
+                                    shared_passage: exam.shared_context_text().unwrap_or_default(),
                                     progress_pct: 0,
                                     items: exam
                                         .questions
@@ -1610,9 +1608,7 @@ fn popup_item_from_question(
             .and_then(|it| it.suggested_answer_display.clone())
             .unwrap_or_default(),
         note: res.map(|it| it.explanation.clone()).unwrap_or_default(),
-        warning: res
-            .map(|it| it.warnings.join(" • "))
-            .unwrap_or_default(),
+        warning: res.map(|it| it.warnings.join(" • ")).unwrap_or_default(),
         valid: res.is_some_and(|it| it.validation_status == genio_domain::ValidationStatus::Valid),
         kind_label: q.ioe_type_label().to_string(),
         description: clean_question_description(q),

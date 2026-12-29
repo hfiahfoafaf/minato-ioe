@@ -356,21 +356,15 @@ pub fn parse_json_bytes(
                 .or_else(|| d.get("GameDesc"))
                 .or_else(|| d.get("instruction"))
         })
-        .or_else(|| {
-            game_obj_opt.and_then(|g| g.get("gameDesc").or_else(|| g.get("instruction")))
-        })
+        .or_else(|| game_obj_opt.and_then(|g| g.get("gameDesc").or_else(|| g.get("instruction"))))
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(ToString::to_string);
 
     let mut shared_media = Vec::new();
-    let shared_context = extract_shared_context(
-        game_obj_opt,
-        data_obj_opt,
-        &mut shared_media,
-        &mut warnings,
-    );
+    let shared_context =
+        extract_shared_context(game_obj_opt, data_obj_opt, &mut shared_media, &mut warnings);
 
     let mut questions = Vec::with_capacity(raw_questions.len());
     let mut skipped_count = 0usize;
@@ -524,12 +518,7 @@ fn extract_shared_context(
         && let Some(d) = data_obj_opt
     {
         for key in [
-            "Subject",
-            "subject",
-            "passage",
-            "Passage",
-            "reading",
-            "Reading",
+            "Subject", "subject", "passage", "Passage", "reading", "Reading",
         ] {
             if let Some(node) = d.get(key)
                 && !node.is_null()
