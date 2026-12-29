@@ -982,7 +982,10 @@ pub fn validate_batch_answers_for_game(
 
         let q_mode = q.detect_mode(game_type);
         let treat_as_choice = !q.choices.is_empty()
-            && matches!(q_mode, QuestionMode::MultipleChoice | QuestionMode::TrueFalse);
+            && matches!(
+                q_mode,
+                QuestionMode::MultipleChoice | QuestionMode::TrueFalse
+            );
 
         let is_flagged_uncertain = item.status.as_deref().is_some_and(|s| {
             s.eq_ignore_ascii_case("ambiguous") || s.eq_ignore_ascii_case("unanswerable")
