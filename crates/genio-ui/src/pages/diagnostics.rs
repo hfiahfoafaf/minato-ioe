@@ -61,10 +61,10 @@ pub fn render_diagnostics(
     } else {
         (tr(lang, "Sẵn sàng", "Connected"), tokens.status_success)
     };
-    let db_val = snap
-        .db_integrity_status
-        .as_deref()
-        .unwrap_or(tr(lang, "Chưa kiểm tra", "Not checked"));
+    let db_val =
+        snap.db_integrity_status
+            .as_deref()
+            .unwrap_or(tr(lang, "Chưa kiểm tra", "Not checked"));
     let db_col = if snap.db_integrity_status.as_deref() == Some("ok") {
         tokens.status_success
     } else {
@@ -114,7 +114,10 @@ pub fn render_diagnostics(
             "◉",
             "Keyring / SQLite / Browsers",
             sec_val,
-            &format!("{} · Browsers: {b_val} · DB: {db_val}", snap.secrets_backend_label),
+            &format!(
+                "{} · Browsers: {b_val} · DB: {db_val}",
+                snap.secrets_backend_label
+            ),
             sec_col,
         );
     }

@@ -7,8 +7,7 @@ use tokio::runtime::Handle;
 
 use crate::components::{
     ButtonVariant, accent_bar_card, card_frame, choice_option_row, empty_state, page_header,
-    raised_card_frame, rich_question_label, segmented_tab, status_badge, styled_button,
-    type_badge,
+    raised_card_frame, rich_question_label, segmented_tab, status_badge, styled_button, type_badge,
 };
 use crate::state::{NavPage, UiLocalState, tr};
 use crate::theme::{SPACE_MD, SPACE_SM, ThemeTokens};
@@ -27,7 +26,11 @@ pub fn render_questions(
             ui,
             tokens,
             tr(lang, "Câu hỏi", "Questions"),
-            tr(lang, "Kiểm tra chi tiết đề thi đã thu thập trước khi giải AI.", "Inspect captured exam questions before solving."),
+            tr(
+                lang,
+                "Kiểm tra chi tiết đề thi đã thu thập trước khi giải AI.",
+                "Inspect captured exam questions before solving.",
+            ),
         );
         ui.add_space(SPACE_MD);
         if empty_state(
@@ -319,15 +322,11 @@ pub fn render_questions(
                                     type_badge(ui, q.ioe_type_label(), tokens);
                                 });
                                 ui.add_space(3.0);
-                                ui.label(
-                                    RichText::new(short)
-                                        .small()
-                                        .color(if selected {
-                                            tokens.text_primary
-                                        } else {
-                                            tokens.text_secondary
-                                        }),
-                                );
+                                ui.label(RichText::new(short).small().color(if selected {
+                                    tokens.text_primary
+                                } else {
+                                    tokens.text_secondary
+                                }));
                             })
                             .response
                             .interact(egui::Sense::click());
@@ -435,15 +434,18 @@ pub fn render_questions(
                     }
 
                     ui.add_space(SPACE_SM);
-                    ui.collapsing(tr(lang, "Chi tiết nguồn (Metadata)", "Source Metadata"), |ui| {
-                        ui.monospace(format!(
-                            "type: {:?} | format: {:?} | points: {:?}",
-                            q.kind, q.format, q.points
-                        ));
-                        for (k, v) in &q.source_metadata.fields {
-                            ui.monospace(format!("{k}: {v}"));
-                        }
-                    });
+                    ui.collapsing(
+                        tr(lang, "Chi tiết nguồn (Metadata)", "Source Metadata"),
+                        |ui| {
+                            ui.monospace(format!(
+                                "type: {:?} | format: {:?} | points: {:?}",
+                                q.kind, q.format, q.points
+                            ));
+                            for (k, v) in &q.source_metadata.fields {
+                                ui.monospace(format!("{k}: {v}"));
+                            }
+                        },
+                    );
                 });
         });
     });

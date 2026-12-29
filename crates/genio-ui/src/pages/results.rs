@@ -212,10 +212,17 @@ pub fn render_results(
             };
             status_badge(
                 ui,
-                &format!("{valid_count}/{total_count} {}", tr(lang, "hợp lệ", "valid")),
+                &format!(
+                    "{valid_count}/{total_count} {}",
+                    tr(lang, "hợp lệ", "valid")
+                ),
                 accuracy_col,
             );
-            status_badge(ui, &format!("{} ms", res.duration_ms), tokens.accent_primary);
+            status_badge(
+                ui,
+                &format!("{} ms", res.duration_ms),
+                tokens.accent_primary,
+            );
             status_badge(ui, &res.model, tokens.accent_secondary);
         });
         ui.add_space(SPACE_SM);
@@ -223,7 +230,10 @@ pub fn render_results(
         // Segmented Tabs + Primary Actions
         ui.horizontal_wrapped(|ui| {
             for (tab, lbl) in [
-                (ResultTab::QuickBoard, tr(lang, "Đáp án nhanh", "Quick Board")),
+                (
+                    ResultTab::QuickBoard,
+                    tr(lang, "Đáp án nhanh", "Quick Board"),
+                ),
                 (ResultTab::Summary, tr(lang, "Tóm tắt", "Summary")),
                 (ResultTab::PerQuestion, tr(lang, "Từng câu", "Per Question")),
                 (ResultTab::Diagnostics, "Diagnostics"),
@@ -245,11 +255,7 @@ pub fn render_results(
                     local.confirm_delete_result = true;
                 }
                 if ui
-                    .add(styled_button(
-                        "JSON",
-                        ButtonVariant::Secondary,
-                        tokens,
-                    ))
+                    .add(styled_button("JSON", ButtonVariant::Secondary, tokens))
                     .clicked()
                     && let Some(path) = rfd::FileDialog::new()
                         .set_file_name("minato-ioe-results.json")
@@ -608,12 +614,11 @@ fn render_quick_board(
                     };
                     let resp = accent_bar_card(ui, tokens, badge_col, |ui| {
                         let meta = question_meta.get(item.question_id.as_str());
-                        let kind_lbl =
-                            meta.map(|(_, k)| *k).unwrap_or(if !item.pairs.is_empty() {
-                                "Bài nối cặp"
-                            } else {
-                                ""
-                            });
+                        let kind_lbl = meta.map(|(_, k)| *k).unwrap_or(if !item.pairs.is_empty() {
+                            "Bài nối cặp"
+                        } else {
+                            ""
+                        });
                         ui.horizontal_wrapped(|ui| {
                             status_badge(
                                 ui,

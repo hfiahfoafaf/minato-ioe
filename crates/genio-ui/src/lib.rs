@@ -510,7 +510,11 @@ impl eframe::App for GenioEguiApp {
                         if icon_button(
                             ui,
                             theme_glyph,
-                            tr(lang, "Đổi giao diện Sáng / Tối", "Toggle Dark / Light theme"),
+                            tr(
+                                lang,
+                                "Đổi giao diện Sáng / Tối",
+                                "Toggle Dark / Light theme",
+                            ),
                             false,
                             &tokens,
                         )

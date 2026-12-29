@@ -53,7 +53,9 @@ pub fn nav_item(
     if ui.is_rect_visible(rect) {
         let p = ui.painter();
         let bg = if active {
-            tokens.accent_primary.linear_multiply(if tokens.is_dark { 0.16 } else { 0.12 })
+            tokens
+                .accent_primary
+                .linear_multiply(if tokens.is_dark { 0.16 } else { 0.12 })
         } else if resp.hovered() {
             tokens.surface_2
         } else {
@@ -190,7 +192,9 @@ pub fn segmented_tab(
     label: &str,
 ) -> egui::Response {
     let fill = if selected {
-        tokens.accent_primary.linear_multiply(if tokens.is_dark { 0.18 } else { 0.14 })
+        tokens
+            .accent_primary
+            .linear_multiply(if tokens.is_dark { 0.18 } else { 0.14 })
     } else {
         Color32::TRANSPARENT
     };
@@ -250,11 +254,7 @@ pub fn kpi_tile(
             ui.set_min_width(ui.available_width());
             ui.horizontal(|ui| {
                 ui.label(RichText::new(icon).size(13.0).strong().color(accent));
-                ui.label(
-                    RichText::new(label)
-                        .size(12.0)
-                        .color(tokens.text_secondary),
-                );
+                ui.label(RichText::new(label).size(12.0).color(tokens.text_secondary));
             });
             ui.add_space(6.0);
             ui.label(
@@ -268,8 +268,14 @@ pub fn kpi_tile(
         });
 
     let top_rect = egui::Rect::from_min_max(
-        pos2(frame_resp.response.rect.left() + 14.0, frame_resp.response.rect.top() + 1.0),
-        pos2(frame_resp.response.rect.left() + 54.0, frame_resp.response.rect.top() + 3.5),
+        pos2(
+            frame_resp.response.rect.left() + 14.0,
+            frame_resp.response.rect.top() + 1.0,
+        ),
+        pos2(
+            frame_resp.response.rect.left() + 54.0,
+            frame_resp.response.rect.top() + 3.5,
+        ),
     );
     ui.painter()
         .rect_filled(top_rect, CornerRadius::same(2), accent);
@@ -295,8 +301,14 @@ pub fn accent_bar_card(
         .show(ui, add_contents);
 
     let bar_rect = egui::Rect::from_min_max(
-        pos2(inner.response.rect.left() + 2.0, inner.response.rect.top() + 10.0),
-        pos2(inner.response.rect.left() + 5.5, inner.response.rect.bottom() - 10.0),
+        pos2(
+            inner.response.rect.left() + 2.0,
+            inner.response.rect.top() + 10.0,
+        ),
+        pos2(
+            inner.response.rect.left() + 5.5,
+            inner.response.rect.bottom() - 10.0,
+        ),
     );
     ui.painter()
         .rect_filled(bar_rect, CornerRadius::same(2), accent);
